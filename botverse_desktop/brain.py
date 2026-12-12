@@ -365,20 +365,23 @@ def _is_lightpanda_permitted(
         return False
     if "browser" not in (bot.get("tools") or []):
         return False
+    if bot.get("id") is None:
+        return False
     pid = int(project_id if project_id is not None else (bot.get("project_id") or 1))
     try:
         gov = db.get_project_governance(pid)
     except Exception:
-        return True
-    if source == "delegate":
-        return True
+        return False
+    if not isinstance(gov, dict):
+        return False
     mode = gov.get("governance_mode")
-    if mode == "designated_bot" and gov.get("designated_bot_id"):
-        return int(bot["id"]) == int(gov["designated_bot_id"])
+    if mode == "designated_bot":
+        designated_id = gov.get("designated_bot_id")
+        return bool(designated_id) and int(bot["id"]) == int(designated_id)
     leader_id = gov.get("leader_bot_id")
     if leader_id is not None:
         return int(bot["id"]) == int(leader_id)
-    return True
+    return False
 
 
 def _build_tool_declarations(

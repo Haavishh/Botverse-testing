@@ -223,17 +223,20 @@
     if (!code.trim()) return;
     const lang = normLang(payload && payload.lang);
 
+    const prevItem = current !== -1 ? items[current] : null;
     // Re-opening identical content just focuses it.
     let idx = items.findIndex((x) => x.lang === lang && x.code === code);
     if (idx === -1) {
+      if (prevItem) prevItem.armed = false;
       items.push({ lang, code, armed: false });
       if (items.length > MAX_ITEMS) {
         const evicted = items.shift();
         if (evicted) evicted.armed = false;
       }
       idx = items.length - 1;
+    } else if (prevItem && prevItem !== items[idx]) {
+      prevItem.armed = false;
     }
-    if (current !== -1 && current !== idx && items[current]) items[current].armed = false;
     current = idx;
     view = canPreview(items[current]) ? 'preview' : 'code';
     e.pane.classList.remove('hidden');

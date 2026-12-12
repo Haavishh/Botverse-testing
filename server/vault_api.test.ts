@@ -633,3 +633,36 @@ test('selector: 3-tier classification, safe local math, tool pruning, and manual
     });
     assert.equal(pinned.provider?.model_id, 'gemini-2.5-pro');
 });
+
+test('Lightpanda authorization fails closed across delegates, missing governance, designated bots, and Project Leaders', async () => {
+  const dbMod = await import('./db');
+  const orchMod = await import('./orchestrator');
+  const prevSettings = dbMod.getSettings();
+  const leader = dbMod.createBot({ name: `LP-Leader-${Date.now()}`, tools: ['browser', 'fetch_url'] });
+  const worker = dbMod.createBot({ name: `LP-Worker-${Date.now()}`, tools: ['browser', 'fetch_url'] });
+  const noBrowser = dbMod.createBot({ name: `LP-NoBrowser-${Date.now()}`, tools: ['fetch_url'] });
+  const pid = leader.project_id;
+  const prevGov = dbMod.getProjectGovernance(pid);
+
+  try {
+    dbMod.updateSettings({ lightpanda_enabled: false });
+    assert.equal(orchMod.isLightpandaPermitted(leader, pid, 'user'), false);
+
+    dbMod.updateSettings({ lightpanda_enabled: true });
+    dbMod.updateProjectGovernance(pid, { governance_mode: 'leader_controlled', leader_bot_id: leader.id });
+    assert.equal(orchMod.isLightpandaPermitted(leader, pid, 'user'), true);
+    assert.equal(orchMod.isLightpandaPermitted(leader, pid, 'delegate'), true);
+    assert.equal(orchMod.isLightpandaPermitted(worker, pid, 'user'), false);
+    assert.equal(orchMod.isLightpandaPermitted(worker, pid, 'delegate'), false);
+
+    dbMod.updateProjectGovernance(pid, { governance_mode: 'designated_bot', designated_bot_id: worker.id });
+    assert.equal(orchMod.isLightpandaPermitted(worker, pid, 'user'), true);
+    assert.equal(orchMod.isLightpandaPermitted(leader, pid, 'user'), false);
+
+    dbMod.updateProjectGovernance(pid, { governance_mode: 'leader_controlled', leader_bot_id: noBrowser.id });
+    assert.equal(orchMod.isLightpandaPermitted(noBrowser, pid, 'user'), false);
+  } finally {
+    dbMod.updateProjectGovernance(pid, prevGov);
+    dbMod.updateSettings({ lightpanda_enabled: Boolean(prevSettings.lightpanda_enabled) });
+  }
+});

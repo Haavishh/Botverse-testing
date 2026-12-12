@@ -174,27 +174,28 @@ function formatProviderError(providerLabel: string, err: unknown): Error {
   return err instanceof Error ? err : new Error(raw);
 }
 
-function isLightpandaPermitted(
+export function isLightpandaPermitted(
   bot: Bot,
   projectId: number,
-  source: 'user' | 'delegate' | 'team' = 'user',
+  _source: 'user' | 'delegate' | 'team' = 'user',
 ): boolean {
   const settings = getSettings();
   if (!settings.lightpanda_enabled) return false;
   if (!bot.tools.includes('browser')) return false;
-  if (source === 'delegate') return true;
+  if (bot.id == null) return false;
   try {
     const gov = getProjectGovernance(projectId);
-    if (gov.governance_mode === 'designated_bot' && gov.designated_bot_id) {
-      return Number(bot.id) === Number(gov.designated_bot_id);
+    if (!gov) return false;
+    if (gov.governance_mode === 'designated_bot') {
+      return Boolean(gov.designated_bot_id) && Number(bot.id) === Number(gov.designated_bot_id);
     }
     if (gov.leader_bot_id != null) {
       return Number(bot.id) === Number(gov.leader_bot_id);
     }
   } catch {
-    return true;
+    return false;
   }
-  return true;
+  return false;
 }
 
 function buildToolDeclarations(

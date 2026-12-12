@@ -713,12 +713,55 @@ class BotverseNativeBackendTests(unittest.TestCase):
             decls_non_leader = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
             self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_non_leader))
 
-            # Granting Project Leader (or delegate) + per-bot "browser" tool exposes virtual_browser
-            self.db.update_project_governance(bot["project_id"], {"leader_bot_id": bot["id"]})
+            # Unauthorized delegate on non-leader worker must be denied in both declarations and execution
+            decls_unauth_delegate = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {}, source="delegate")
+            self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_unauth_delegate))
+            exec_unauth = brain._execute_tool(
+                db=self.db, name="virtual_browser", args={"url": "https://example.com"},
+                bot=bot, all_bots=[leader_bot, bot], project_id=bot["project_id"],
+                workspace_dir=self.base, depth=1, strict_free_only=False, verbosity="concise",
+                local_py_plugins={}, source="delegate",
+            )
+            self.assertEqual(exec_unauth["status"], "error")
+
+            # Missing governance (no leader_bot_id and no designated_bot_id) must fail closed
+            with patch.object(self.db, "get_project_governance", return_value={"governance_mode": "leader_controlled", "leader_bot_id": None, "designated_bot_id": None}):
+                decls_missing_gov = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
+                self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_missing_gov))
+
+            # Governance lookup exception must fail closed
+            with patch.object(self.db, "get_project_governance", side_effect=RuntimeError("db error")):
+                decls_exc_gov = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
+                self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_exc_gov))
+                exec_exc = brain._execute_tool(
+                    db=self.db, name="virtual_browser", args={"url": "https://example.com"},
+                    bot=bot, all_bots=[leader_bot, bot], project_id=bot["project_id"],
+                    workspace_dir=self.base, depth=0, strict_free_only=False, verbosity="concise",
+                    local_py_plugins={}, source="user",
+                )
+                self.assertEqual(exec_exc["status"], "error")
+
+            # Designated bot mode grants access to designated_bot_id only
+            self.db.update_project_governance(bot["project_id"], {"governance_mode": "designated_bot", "designated_bot_id": bot["id"]})
+            decls_desig = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
+            self.assertTrue(any(d["name"] == "virtual_browser" for d in decls_desig))
+            decls_other_desig = brain._build_tool_declarations(self.db, leader_bot, [leader_bot, bot], {})
+            self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_other_desig))
+
+            # Project Leader mode + per-bot "browser" tool exposes virtual_browser (and authorized delegate on leader)
+            self.db.update_project_governance(bot["project_id"], {"governance_mode": "leader_controlled", "leader_bot_id": bot["id"]})
             decls = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
             self.assertTrue(any(d["name"] == "virtual_browser" for d in decls))
             decls_delegated = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {}, source="delegate")
             self.assertTrue(any(d["name"] == "virtual_browser" for d in decls_delegated))
+
+            # Per-bot "browser" tool is still required even for the Project Leader
+            bot_no_browser = self.db.create_bot({"name": "LeaderNoBrowser", "tools": ["files", "fetch_url"]})
+            self.db.update_project_governance(bot["project_id"], {"leader_bot_id": bot_no_browser["id"]})
+            decls_no_tool = brain._build_tool_declarations(self.db, bot_no_browser, [bot_no_browser], {})
+            self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_no_tool))
+
+            self.db.update_project_governance(bot["project_id"], {"leader_bot_id": bot["id"]})
             self.db.update_settings({"lightpanda_enabled": False})
 
             # SSRF URLs blocked before launching binary

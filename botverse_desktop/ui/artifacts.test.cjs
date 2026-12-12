@@ -231,3 +231,26 @@ test('evicting oldest artifact when MAX_ITEMS is exceeded disarms it and caps li
   assert.equal(byId['artifact-body'].querySelectorAll('iframe').length, 0);
   assert.equal(byId['artifact-body'].children[0].className, 'artifact-preview-gate');
 });
+
+test('arming artifact 8, opening artifact 9 (evicting 1), then re-selecting artifact 8 requires fresh Run preview click', () => {
+  const { api, byId } = loadBrowserApi();
+  for (let i = 1; i <= 8; i += 1) {
+    api.open({ lang: 'html', code: `<p>Artifact ${i}</p>` });
+  }
+  // Arm artifact 8 (currently active at index 7 before eviction)
+  byId['artifact-body'].children[0].children[2].children[0].click();
+  assert.equal(byId['artifact-body'].querySelectorAll('iframe').length, 1);
+
+  // Open artifact 9 -> shifts array so artifact 8 moves from index 7 to 6
+  api.open({ lang: 'html', code: '<p>Artifact 9</p>' });
+  assert.equal(byId['artifact-body'].querySelectorAll('iframe').length, 0);
+
+  // Re-select artifact 8 (now at index 6 in #artifact-select)
+  const select = byId['artifact-select'];
+  assert.equal(select.children.length, 8);
+  select.value = '6';
+  select.trigger('change');
+
+  assert.equal(byId['artifact-body'].querySelectorAll('iframe').length, 0);
+  assert.equal(byId['artifact-body'].children[0].className, 'artifact-preview-gate');
+});
