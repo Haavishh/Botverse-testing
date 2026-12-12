@@ -174,11 +174,35 @@ function formatProviderError(providerLabel: string, err: unknown): Error {
   return err instanceof Error ? err : new Error(raw);
 }
 
+function isLightpandaPermitted(
+  bot: Bot,
+  projectId: number,
+  source: 'user' | 'delegate' | 'team' = 'user',
+): boolean {
+  const settings = getSettings();
+  if (!settings.lightpanda_enabled) return false;
+  if (!bot.tools.includes('browser')) return false;
+  if (source === 'delegate') return true;
+  try {
+    const gov = getProjectGovernance(projectId);
+    if (gov.governance_mode === 'designated_bot' && gov.designated_bot_id) {
+      return Number(bot.id) === Number(gov.designated_bot_id);
+    }
+    if (gov.leader_bot_id != null) {
+      return Number(bot.id) === Number(gov.leader_bot_id);
+    }
+  } catch {
+    return true;
+  }
+  return true;
+}
+
 function buildToolDeclarations(
   bot: Bot,
   allBots: Bot[],
   allowedTools?: readonly string[] | null,
   includeAuxTools = true,
+  source: 'user' | 'delegate' | 'team' = 'user',
 ): FunctionDeclaration[] {
   const decls: FunctionDeclaration[] = [];
   let enabled = new Set(bot.tools);
@@ -431,7 +455,7 @@ function buildToolDeclarations(
     });
   }
 
-  if (enabled.has('browser')) {
+  if (enabled.has('browser') && isLightpandaPermitted(bot, bot.project_id, source)) {
     decls.push({
       name: 'virtual_browser',
       description:
@@ -627,6 +651,7 @@ async function executeToolCall(
     depth: number;
     strictFreeOnly: boolean;
     verbosity: 'concise' | 'detailed';
+    source?: 'user' | 'delegate' | 'team';
   },
 ): Promise<ToolExecutionRecord> {
   const started = Date.now();
@@ -777,14 +802,19 @@ async function executeToolCall(
         url: String(args.url ?? ''),
         mode: 'markdown',
         maxBytes: 6000,
+        allowLightpanda: false,
       });
     } else if (name === 'virtual_browser') {
+      if (!isLightpandaPermitted(ctx.bot, ctx.projectId, ctx.source ?? 'user')) {
+        throw new Error('Lightpanda virtual_browser is off by default or requires Project Leader / per-bot permission.');
+      }
       result = await browseWithVirtualBrowser({
         url: String(args.url ?? ''),
         mode: String(args.mode ?? 'markdown'),
         waitSelector: String(args.wait_selector ?? ''),
         extractSelector: String(args.extract_selector ?? ''),
         maxBytes: 8000,
+        allowLightpanda: true,
       });
     } else if (name === 'save_memory') {
       const saved = addMemory(String(args.fact ?? ''), String(args.category ?? 'general'), ctx.projectId, ctx.bot.id);
@@ -2033,6 +2063,9 @@ export async function handleChatTurn(opts: {
           localFastAnswer: settings.local_fast_answer ?? true,
         });
         const traceWithGov = `${completion.modelTrace}${governanceTraceNote}`;
+        if (!getChatById(chat.id)) {
+          return;
+        }
         finishActiveTask(task.id, 'done', completion.text, traceWithGov);
         insertMessage({
           chat_id: chat.id,
@@ -2049,34 +2082,43 @@ export async function handleChatTurn(opts: {
         finalizePendingBotApiSwitch(routedBot.id, chat.id);
         void maybeCompactConversation(chat.id, completion.provider);
       } catch (err) {
-        if (err instanceof TaskStoppedError) {
-          finishActiveTask(task.id, 'stopped', 'Stopped by user request.', 'Task Stopped');
-          insertMessage({
-            chat_id: chat.id,
-            role: 'assistant',
-            sender_bot_id: routedBot.id,
-            sender_bot_name: routedBot.name,
-            content: `Stopped Task #${task.id}.`,
-            model_trace: 'Task Stopped',
-          });
-        } else {
-          const msg = err instanceof Error ? err.message : String(err);
-          finishActiveTask(task.id, 'error', msg, 'Task Error');
-          insertMessage({
-            chat_id: chat.id,
-            role: 'assistant',
-            sender_bot_id: routedBot.id,
-            sender_bot_name: routedBot.name,
-            content: `Task #${task.id} failed: ${msg}`,
-            model_trace: 'Task Error',
-          });
+        try {
+          if (!getChatById(chat.id)) {
+            return;
+          }
+          if (err instanceof TaskStoppedError) {
+            finishActiveTask(task.id, 'stopped', 'Stopped by user request.', 'Task Stopped');
+            insertMessage({
+              chat_id: chat.id,
+              role: 'assistant',
+              sender_bot_id: routedBot.id,
+              sender_bot_name: routedBot.name,
+              content: `Stopped Task #${task.id}.`,
+              model_trace: 'Task Stopped',
+            });
+          } else {
+            const msg = err instanceof Error ? err.message : String(err);
+            finishActiveTask(task.id, 'error', msg, 'Task Error');
+            insertMessage({
+              chat_id: chat.id,
+              role: 'assistant',
+              sender_bot_id: routedBot.id,
+              sender_bot_name: routedBot.name,
+              content: `Task #${task.id} failed: ${msg}`,
+              model_trace: 'Task Error',
+            });
+          }
+          finalizePendingBotApiSwitch(routedBot.id, chat.id);
+        } catch {
+          // Chat or bot was deleted while the background task was in flight; exit cleanly.
         }
-        finalizePendingBotApiSwitch(routedBot.id, chat.id);
       }
     };
 
     setImmediate(() => {
-      void runWorker();
+      runWorker().catch(() => {
+        // Never allow an unhandled background worker rejection to crash the server.
+      });
     });
 
     return { userMessage, assistantMessage, routedBot, activeTask: task, background: true };

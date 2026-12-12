@@ -56,6 +56,8 @@ npm test
 # Desktop UI, shell script, and Python syntax checks
 node --check botverse_desktop/ui/app.js
 node --check botverse_desktop/ui/bridge.js
+node --check botverse_desktop/ui/artifacts.js
+node --check botverse_desktop/ui/settings.js
 node --check botverse_desktop/ui/avatar.js
 node --check botverse_desktop/ui/sound.js
 bash -n botverse_desktop/scripts/*.sh

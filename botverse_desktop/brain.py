@@ -354,6 +354,33 @@ def _is_rate_limit_error(err: Exception) -> bool:
     return bool(re.search(r"\b429\b|RESOURCE_EXHAUSTED|rate limit|quota", msg, flags=re.IGNORECASE))
 
 
+def _is_lightpanda_permitted(
+    db: BotverseDB,
+    bot: dict[str, Any],
+    project_id: int | None = None,
+    source: str = "user",
+) -> bool:
+    settings = db.get_settings()
+    if not settings.get("lightpanda_enabled", False):
+        return False
+    if "browser" not in (bot.get("tools") or []):
+        return False
+    pid = int(project_id if project_id is not None else (bot.get("project_id") or 1))
+    try:
+        gov = db.get_project_governance(pid)
+    except Exception:
+        return True
+    if source == "delegate":
+        return True
+    mode = gov.get("governance_mode")
+    if mode == "designated_bot" and gov.get("designated_bot_id"):
+        return int(bot["id"]) == int(gov["designated_bot_id"])
+    leader_id = gov.get("leader_bot_id")
+    if leader_id is not None:
+        return int(bot["id"]) == int(leader_id)
+    return True
+
+
 def _build_tool_declarations(
     db: BotverseDB,
     bot: dict[str, Any],
@@ -361,6 +388,7 @@ def _build_tool_declarations(
     local_py_plugins: dict[str, dict[str, Any]],
     allowed_tools: Sequence[str] | None = None,
     include_aux_tools: bool = True,
+    source: str = "user",
 ) -> list[dict[str, Any]]:
     decls: list[dict[str, Any]] = []
     enabled = set(bot.get("tools", []))
@@ -575,7 +603,7 @@ def _build_tool_declarations(
             }
         )
 
-    if "browser" in enabled:
+    if "browser" in enabled and _is_lightpanda_permitted(db, bot, bot.get("project_id"), source=source):
         decls.append(
             {
                 "name": "virtual_browser",
@@ -896,6 +924,7 @@ def _execute_tool(
     strict_free_only: bool,
     verbosity: str,
     local_py_plugins: dict[str, dict[str, Any]],
+    source: str = "user",
 ) -> dict[str, Any]:
     started = time.monotonic()
     try:
@@ -1054,14 +1083,22 @@ def _execute_tool(
         elif name == "web_search":
             result = lightweight_web_search(str(args.get("query", "")))
         elif name == "fetch_public_url":
-            result = browse_with_virtual_browser(str(args.get("url", "")), mode="markdown", max_bytes=6000)
+            result = browse_with_virtual_browser(
+                str(args.get("url", "")),
+                mode="markdown",
+                max_bytes=6000,
+                allow_lightpanda=False,
+            )
         elif name == "virtual_browser":
+            if not _is_lightpanda_permitted(db, bot, project_id, source=source):
+                raise PermissionError("Lightpanda virtual_browser is off by default or requires Project Leader / per-bot permission.")
             result = browse_with_virtual_browser(
                 url=str(args.get("url", "")),
                 mode=str(args.get("mode", "markdown")),
                 wait_selector=str(args.get("wait_selector", "")),
                 extract_selector=str(args.get("extract_selector", "")),
                 max_bytes=8000,
+                allow_lightpanda=True,
             )
         elif name == "save_memory":
             saved = db.add_memory(
@@ -1844,6 +1881,7 @@ def _run_single_turn_completion_inner(
                     local_py_plugins,
                     allowed_tools=decision["active_tools"],
                     include_aux_tools=not minimal_prompt,
+                    source=source,
                 )
                 recent_history = history_messages[-12:]
                 contents: list[dict[str, Any]] = [
@@ -1925,6 +1963,7 @@ def _run_single_turn_completion_inner(
                                 strict_free_only=strict_free_only,
                                 verbosity=verbosity,
                                 local_py_plugins=local_py_plugins,
+                                source=source,
                             )
                             tools_used.append(record)
                             resp_parts.append(
@@ -1949,6 +1988,7 @@ def _run_single_turn_completion_inner(
                     local_py_plugins,
                     allowed_tools=decision["active_tools"],
                     include_aux_tools=not minimal_prompt,
+                    source=source,
                 )
                 att_blocks: list[str] = []
                 for att in attachments:

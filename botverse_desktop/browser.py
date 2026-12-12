@@ -152,12 +152,17 @@ def browse_with_virtual_browser(
     extract_selector: str = "",
     max_bytes: int = 8000,
     timeout_ms: int = 12000,
+    allow_lightpanda: bool = False,
 ) -> str:
     safe_url = validate_public_url(str(url or ""))
     clamped_bytes = max(1000, min(24000, int(max_bytes or 8000)))
     clamped_timeout = max(2000, min(30000, int(timeout_ms or 12000)))
     clean_wait = str(wait_selector or "").strip()
     clean_extract = str(extract_selector or "").strip()
+
+    if not allow_lightpanda:
+        fallback = fetch_public_url_text(safe_url, max_chars=min(clamped_bytes, 8000))
+        return fallback.replace("):\n", ") [http-fallback]:\n", 1)
 
     binary_path = find_lightpanda_binary()
     if not binary_path:

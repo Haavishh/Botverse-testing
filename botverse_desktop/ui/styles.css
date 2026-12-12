@@ -1,33 +1,35 @@
-/* Botverse — Ergonomic Low-Glare Graphite Dark & Warm Light Design System
+/* Botverse — Warm Monochrome (low-glare) Dark & Paper Light Design System
+ * One accent (clay), serif display + sans body, system fonts only by default.
  * Zero build step, compositor-only transitions (transform/opacity), <2% idle CPU.
  */
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #121316;
-  --bg-rail: #17181d;
-  --bg-surface: #1d1f26;
-  --bg-surface-hover: #242731;
-  --bg-user-bubble: #232836;
-  --border: #272a33;
-  --border-strong: #353945;
-  --text-primary: #e4e5e9;
-  --text-secondary: #969aa6;
-  --text-muted: #6f7482;
-  --accent: #5b8af5;
-  --accent-hover: #4b78e0;
-  --accent-soft: rgba(91, 138, 245, 0.14);
-  --ok: #48b884;
-  --warn: #e0a64b;
-  --danger: #e06262;
-  --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.35);
-  --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --bg-canvas: #1a1816;
+  --bg-rail: #211f1c;
+  --bg-surface: #26231f;
+  --bg-surface-hover: #2f2b26;
+  --bg-user-bubble: #2d2924;
+  --border: #34302a;
+  --border-strong: #463f37;
+  --text-primary: #ece6dc;
+  --text-secondary: #a8a093;
+  --text-muted: #81796b;
+  --accent: #c0643f;
+  --accent-hover: #ab5636;
+  --accent-soft: rgba(192, 100, 63, 0.16);
+  --ok: #7fae8a;
+  --warn: #d4a65a;
+  --danger: #d46b5f;
+  --shadow-soft: 0 10px 28px rgba(0, 0, 0, 0.32);
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
   /* Fluid layout dimensions that adapt cleanly across 1:1, 4:3, 3:2, 16:10, 16:9, 21:9, 32:9+ */
   --rail-width: clamp(232px, 18.5vw, 312px);
   --inspector-width: clamp(268px, 21vw, 368px);
+  --artifact-width: clamp(340px, 40vw, 680px);
   --canvas-max-width: clamp(640px, 58vw, 1040px);
   --canvas-pad-x: clamp(12px, 2vw, 28px);
   --modal-max-width: min(92vw, 900px);
@@ -36,23 +38,23 @@
 
 html[data-theme='light'] {
   color-scheme: light;
-  --bg-canvas: #f7f6f2;
-  --bg-rail: #efede7;
-  --bg-surface: #ffffff;
-  --bg-surface-hover: #f2f0ea;
-  --bg-user-bubble: #e7ebf5;
-  --border: #e2dfd7;
-  --border-strong: #cfc9bc;
-  --text-primary: #1c1d21;
-  --text-secondary: #565a66;
-  --text-muted: #767a86;
-  --accent: #325dc8;
-  --accent-hover: #274ba8;
-  --accent-soft: rgba(50, 93, 200, 0.1);
-  --ok: #26845a;
-  --warn: #b8781b;
-  --danger: #c64343;
-  --shadow-soft: 0 12px 32px rgba(24, 24, 28, 0.12);
+  --bg-canvas: #f5f1ea;
+  --bg-rail: #ece6dc;
+  --bg-surface: #fbf9f5;
+  --bg-surface-hover: #efe9de;
+  --bg-user-bubble: #e9e1d3;
+  --border: #ddd5c7;
+  --border-strong: #c7bcaa;
+  --text-primary: #26221d;
+  --text-secondary: #5c5448;
+  --text-muted: #6f6759;
+  --accent: #a4492a;
+  --accent-hover: #8a3c21;
+  --accent-soft: rgba(164, 73, 42, 0.1);
+  --ok: #3f7a52;
+  --warn: #9a6a1c;
+  --danger: #b04336;
+  --shadow-soft: 0 12px 32px rgba(38, 34, 29, 0.12);
 }
 
 *,
@@ -230,25 +232,10 @@ textarea:focus-visible {
 }
 
 .brand-logo {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   display: block;
-}
-
-.brand-logo-chassis {
-  fill: #1c1f26;
-  stroke: #343a46;
-}
-
-.brand-logo-visor {
-  fill: #0b1014;
-  stroke: #3b4250;
-}
-
-:root[data-theme='light'] .brand-logo-chassis {
-  fill: #20242c;
-  stroke: #464e5e;
 }
 
 .brand-name {
@@ -5602,9 +5589,147 @@ html[data-bg='custom'][data-custom-contrast='dark'] .canvas-panel {
 }
 
 
+/* ---------------------------------------------------------------------------
+ * Artifacts pane — side-by-side code + sandboxed preview
+ * ------------------------------------------------------------------------- */
+.artifact-pane {
+  width: var(--artifact-width);
+  min-width: var(--artifact-width);
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  z-index: 36;
+}
 
+.artifact-pane.hidden {
+  display: none;
+}
 
+.artifact-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-rail);
+}
 
+.artifact-select {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
 
+.artifact-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+}
 
+.artifact-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
 
+.artifact-tab[hidden] {
+  display: none;
+}
+
+.artifact-tab.active {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.artifact-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-canvas);
+}
+
+.artifact-code {
+  margin: 0;
+  padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.artifact-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.code-block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Mid-size screens: give the pane the room by hiding the right inspector while it is open. */
+@media (max-width: 1499px) {
+  body.artifact-open .right-inspector {
+    display: none;
+  }
+}
+
+/* Small screens: pane becomes a full-width overlay. */
+@media (max-width: 899px) {
+  .artifact-pane {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    min-width: 0;
+    z-index: 60;
+    border-left: 0;
+  }
+}
+
+.artifact-preview-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  margin: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-rail);
+}
+
+.artifact-preview-gate-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.artifact-preview-gate-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.artifact-preview-gate-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}

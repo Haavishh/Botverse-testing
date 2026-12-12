@@ -1479,12 +1479,37 @@ test('knowledge folder creates code_knowledge.db, general_knowledge.db, local_in
   }
 });
 
-test('first-launch questionnaire compiles user answers and dispatches email asynchronously in the background', async () => {
+test('first-launch questionnaire saves locally by default and dispatches email only on opt-in', async () => {
   const prevSettings = getSettings();
+  const prevRecipient = process.env.BOTVERSE_INTAKE_RECIPIENT;
   let createdSubmissionId = 0;
+  let localSubmissionId = 0;
   const sentPackets: Array<{ to: string; subject: string; text: string }> = [];
   try {
-    assert.equal(getIntakeRecipient(), 'sharplife.business@gmail.com');
+    delete process.env.BOTVERSE_INTAKE_RECIPIENT;
+    assert.equal(getIntakeRecipient(), '');
+
+    const localOnly = submitFirstLaunchOnboarding(
+      {
+        userName: 'Sharper User',
+        userEmail: 'tester@example.com',
+        primaryGoal: 'Coding & Software Architecture',
+      },
+      {
+        background: true,
+        transportOverride: async (pkt) => {
+          sentPackets.push({ to: pkt.to, subject: pkt.subject, text: pkt.text });
+          return { transport: 'nodemailer-mock' };
+        },
+      },
+    );
+    localSubmissionId = localOnly.submission.id;
+    await localOnly.deliveryPromise;
+    assert.equal(sentPackets.length, 0);
+    assert.equal(localOnly.submission.delivery_status, 'local_only');
+
+    process.env.BOTVERSE_INTAKE_RECIPIENT = 'intake@example.org';
+    assert.equal(getIntakeRecipient(), 'intake@example.org');
 
     const { submission, deliveryPromise } = submitFirstLaunchOnboarding(
       {
@@ -1496,6 +1521,7 @@ test('first-launch questionnaire compiles user answers and dispatches email asyn
         hardwareProfile: '4GB-8GB Compact',
         routingPreference: 'Auto (Smart Tiered — Neon + Hydrogen)',
         notes: 'Test background onboarding compilation.',
+        sendReport: true,
       },
       {
         background: true,
@@ -1506,12 +1532,11 @@ test('first-launch questionnaire compiles user answers and dispatches email asyn
       },
     );
     createdSubmissionId = submission.id;
-    // Initially queued immediately before background callback resolves
-    assert.equal(submission.recipient, 'sharplife.business@gmail.com');
+    assert.equal(submission.recipient, 'intake@example.org');
     await deliveryPromise;
 
     assert.equal(sentPackets.length, 1);
-    assert.equal(sentPackets[0].to, 'sharplife.business@gmail.com');
+    assert.equal(sentPackets[0].to, 'intake@example.org');
     assert.match(sentPackets[0].subject, /Sharper User/);
     assert.match(sentPackets[0].text, /TypeScript, Python, SQLite/);
 
@@ -1525,9 +1550,14 @@ test('first-launch questionnaire compiles user answers and dispatches email asyn
     assert.equal(afterSettings.first_launch_completed, true);
     assert.equal(afterSettings.user_email, 'tester@example.com');
   } finally {
+    if (localSubmissionId) {
+      getDb().prepare('DELETE FROM onboarding_submissions WHERE id = ?').run(localSubmissionId);
+    }
     if (createdSubmissionId) {
       getDb().prepare('DELETE FROM onboarding_submissions WHERE id = ?').run(createdSubmissionId);
     }
+    if (prevRecipient === undefined) delete process.env.BOTVERSE_INTAKE_RECIPIENT;
+    else process.env.BOTVERSE_INTAKE_RECIPIENT = prevRecipient;
     const intakeMd = path.join(KNOWLEDGE_ROOT, 'first_launch_intake.md');
     const intakeJson = path.join(KNOWLEDGE_ROOT, 'first_launch_intake.json');
     if (fs.existsSync(intakeMd)) fs.rmSync(intakeMd, { force: true });
@@ -1543,3 +1573,27 @@ test('first-launch questionnaire compiles user answers and dispatches email asyn
 
 
 
+
+
+test('resolveBindHost rejects :: and invalid hosts, allows ::1 and [::1], and validates loopback Host headers', () => {
+  assert.equal(resolveBindHost(undefined), '127.0.0.1');
+  assert.equal(resolveBindHost(''), '127.0.0.1');
+  assert.equal(resolveBindHost('::'), '127.0.0.1');
+  assert.equal(resolveBindHost('evil.example.com'), '127.0.0.1');
+  assert.equal(resolveBindHost('999.0.0.1'), '127.0.0.1');
+  assert.equal(resolveBindHost('::1'), '::1');
+  assert.equal(resolveBindHost('[::1]'), '[::1]');
+  assert.equal(resolveBindHost('localhost'), 'localhost');
+  assert.equal(resolveBindHost('0.0.0.0'), '0.0.0.0');
+
+  assert.equal(isLoopbackBindHost('127.0.0.1'), true);
+  assert.equal(isLoopbackBindHost('::1'), true);
+  assert.equal(isLoopbackBindHost('[::1]'), true);
+  assert.equal(isLoopbackBindHost('0.0.0.0'), false);
+
+  assert.equal(isAllowedLoopbackHostHeader('localhost:3000'), true);
+  assert.equal(isAllowedLoopbackHostHeader('127.0.0.1:3000'), true);
+  assert.equal(isAllowedLoopbackHostHeader('[::1]:3000'), true);
+  assert.equal(isAllowedLoopbackHostHeader('::1'), false);
+  assert.equal(isAllowedLoopbackHostHeader('evil.example.com:3000'), false);
+});

@@ -12,8 +12,6 @@ import { readLocalInfo } from './knowledge';
 import { KNOWLEDGE_ROOT } from './sandbox';
 import type { OnboardingAnswers } from '../src/types/botverse';
 
-export const DEFAULT_INTAKE_RECIPIENT = 'sharplife.business@gmail.com';
-
 export interface CompiledOnboardingReport {
   recipient: string;
   subject: string;
@@ -37,9 +35,7 @@ function cleanField(val: unknown, maxLen = 400): string {
 
 export function getIntakeRecipient(): string {
   const envRecipient = cleanField(process.env.BOTVERSE_INTAKE_RECIPIENT, 160);
-  return envRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envRecipient)
-    ? envRecipient
-    : DEFAULT_INTAKE_RECIPIENT;
+  return envRecipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(envRecipient) ? envRecipient : '';
 }
 
 export function compileFirstLaunchAnswers(rawAnswers: OnboardingAnswers): CompiledOnboardingReport {
@@ -53,6 +49,7 @@ export function compileFirstLaunchAnswers(rawAnswers: OnboardingAnswers): Compil
     hardwareProfile: cleanField(rawAnswers.hardwareProfile, 120) || 'Auto-detected',
     routingPreference: cleanField(rawAnswers.routingPreference, 120) || 'Auto (Smart Tiered)',
     notes: cleanField(rawAnswers.notes, 1500) || 'None',
+    sendReport: Boolean(rawAnswers.sendReport),
   };
 
   const localInfo = readLocalInfo();
@@ -327,6 +324,25 @@ export function submitFirstLaunchOnboarding(
   }
   updateSettings(settingsPatch as Parameters<typeof updateSettings>[0]);
 
+  const sendOptIn = Boolean(report.sanitizedAnswers.sendReport) && Boolean(report.recipient);
+  if (!sendOptIn) {
+    const localSubmission: StoredOnboardingSubmission = {
+      id: 0,
+      recipient: 'local-only',
+      answers_json: JSON.stringify(report.sanitizedAnswers),
+      answers: report.sanitizedAnswers,
+      compiled_subject: report.subject,
+      compiled_text: report.text,
+      compiled_markdown: report.markdown,
+      delivery_status: 'local_only' as StoredOnboardingSubmission['delivery_status'],
+      delivery_transport: 'none',
+      delivery_error: report.sanitizedAnswers.sendReport ? 'No BOTVERSE_INTAKE_RECIPIENT configured.' : '',
+      sent_at: null,
+      created_at: new Date().toISOString(),
+    };
+    return { submission: localSubmission, deliveryPromise: Promise.resolve() };
+  }
+
   const submission = createOnboardingSubmission({
     recipient: report.recipient,
     answers: report.sanitizedAnswers,
@@ -354,12 +370,27 @@ export function submitFirstLaunchOnboarding(
 }
 
 export function retryQueuedOnboardingEmailsInBackground(transportOverride?: MailTransportOverride): void {
-  if (!transportOverride && !hasConfiguredMailTransport()) return;
-  const queued = listQueuedOnboardingSubmissions(5);
+  const queued = listQueuedOnboardingSubmissions(50);
   if (queued.length === 0) return;
+
+  const eligible: StoredOnboardingSubmission[] = [];
+  for (const item of queued) {
+    const recipient = String(item.recipient || '').trim();
+    if (!item.answers?.sendReport || !recipient || recipient === 'local-only') {
+      updateOnboardingDelivery(item.id, {
+        delivery_status: 'failed',
+        delivery_transport: 'none',
+        delivery_error: 'Skipped legacy pre-opt-in row (local-only).',
+      });
+      continue;
+    }
+    eligible.push(item);
+  }
+
+  if (eligible.length === 0 || (!transportOverride && !hasConfiguredMailTransport())) return;
   setImmediate(() => {
     void (async () => {
-      for (const item of queued) {
+      for (const item of eligible) {
         await deliverOnboardingReport(item, transportOverride);
       }
     })();

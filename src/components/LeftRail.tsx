@@ -213,9 +213,18 @@ export function LeftRail({
     >
       {/* Top Brand & Quick New Chat */}
       <div className="flex h-14 items-center justify-between border-b border-[#e2dfd7] px-4 dark:border-[#22242c]">
-        <span className="font-display text-[15px] font-semibold tracking-tight whitespace-nowrap shrink-0">
-          Botverse
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <img
+            src="/assets/botverse.svg"
+            alt="Botverse logo"
+            width={26}
+            height={26}
+            className="block h-[26px] w-[26px] shrink-0"
+          />
+          <span className="font-display text-[15px] font-semibold tracking-tight whitespace-nowrap">
+            Botverse
+          </span>
+        </div>
         <div className="flex items-center gap-1">
           <button
             type="button"

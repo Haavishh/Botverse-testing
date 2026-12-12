@@ -259,7 +259,7 @@ if (target.includes('redirect-ssrf')) {
       assert.equal(mockStatus.binaryPath, mockBin);
       assert.equal(mockStatus.version, '1.1.0-mock');
 
-      const mdOut = await browseWithVirtualBrowser({ url: 'https://example.com/app', mode: 'markdown' });
+      const mdOut = await browseWithVirtualBrowser({ url: 'https://example.com/app', mode: 'markdown', allowLightpanda: true });
       assert.match(mdOut, /\[lightpanda\/markdown\]/);
       assert.match(mdOut, /Rendered Title/);
       const args1 = JSON.parse(fs.readFileSync(argsLog, 'utf8')) as string[];
@@ -272,6 +272,7 @@ if (target.includes('redirect-ssrf')) {
         mode: 'markdown',
         waitSelector: '#ready',
         extractSelector: 'main',
+        allowLightpanda: true,
       });
       const args2 = JSON.parse(fs.readFileSync(argsLog, 'utf8')) as string[];
       assert.ok(args2.includes('semantic_tree_text'));
@@ -282,7 +283,7 @@ if (target.includes('redirect-ssrf')) {
       assert.equal(args2.includes('--strip-mode'), false);
 
       // Post-navigation redirect to loopback IP is blocked
-      await assert.rejects(() => browseWithVirtualBrowser({ url: 'https://example.com/redirect-ssrf' }));
+      await assert.rejects(() => browseWithVirtualBrowser({ url: 'https://example.com/redirect-ssrf', allowLightpanda: true }));
 
       // Missing binary cleanly falls back to HTTP fetch
       process.env.LIGHTPANDA_PATH = path.join(tmpDir, 'does-not-exist');
@@ -293,7 +294,7 @@ if (target.includes('redirect-ssrf')) {
           status: 200,
         })) as typeof fetch;
       try {
-        const fbOut = await browseWithVirtualBrowser({ url: 'https://example.com/fallback' });
+        const fbOut = await browseWithVirtualBrowser({ url: 'https://example.com/fallback', allowLightpanda: true });
         assert.match(fbOut, /\[http-fallback\]/);
         assert.match(fbOut, /Static Fallback/);
         assert.equal(fbOut.includes('bad()'), false);

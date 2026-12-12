@@ -698,10 +698,28 @@ class BotverseNativeBackendTests(unittest.TestCase):
                 self.assertEqual(status["engine"], "http-fallback")
                 self.assertEqual(status["binaryPath"], "")
 
-            # Bot declaration includes virtual_browser when "browser" tool is enabled
-            bot = self.db.create_bot({"name": "WebScout", "tools": ["browser"]})
-            decls = brain._build_tool_declarations(self.db, bot, [bot], {})
+            # Lightpanda is OFF by default and requires settings.lightpanda_enabled + Project Leader / per-bot permission
+            self.assertFalse(self.db.get_settings()["lightpanda_enabled"])
+            leader_bot = self.db.create_bot({"name": "Commander", "role_tier": "Commander", "tools": ["files"]})
+            bot = self.db.create_bot({"name": "WebScout", "tools": ["browser", "fetch_url"]})
+            self.db.update_project_governance(bot["project_id"], {"leader_bot_id": leader_bot["id"]})
+
+            decls_default = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
+            self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_default))
+
+            # Enabling global toggle alone does not grant virtual_browser to a non-leader worker
+            self.db.update_settings({"lightpanda_enabled": True})
+            self.assertTrue(self.db.get_settings()["lightpanda_enabled"])
+            decls_non_leader = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
+            self.assertFalse(any(d["name"] == "virtual_browser" for d in decls_non_leader))
+
+            # Granting Project Leader (or delegate) + per-bot "browser" tool exposes virtual_browser
+            self.db.update_project_governance(bot["project_id"], {"leader_bot_id": bot["id"]})
+            decls = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {})
             self.assertTrue(any(d["name"] == "virtual_browser" for d in decls))
+            decls_delegated = brain._build_tool_declarations(self.db, bot, [leader_bot, bot], {}, source="delegate")
+            self.assertTrue(any(d["name"] == "virtual_browser" for d in decls_delegated))
+            self.db.update_settings({"lightpanda_enabled": False})
 
             # SSRF URLs blocked before launching binary
             for bad in ("http://127.0.0.1:3000", "http://169.254.169.254/latest", "file:///etc/passwd"):
@@ -748,7 +766,13 @@ class BotverseNativeBackendTests(unittest.TestCase):
             self.assertEqual(mock_status["binaryPath"], str(mock_bin))
             self.assertEqual(mock_status["version"], "1.1.0-mock")
 
-            out_md = browser.browse_with_virtual_browser("https://example.com/docs", mode="markdown")
+            # Default allow_lightpanda=False never spawns Lightpanda even when LIGHTPANDA_PATH is set
+            with patch.object(browser, "fetch_public_url_text", return_value="HTTP 200 (example.com):\nHTTP Only"):
+                no_lp = browser.browse_with_virtual_browser("https://example.com/docs", mode="markdown")
+                self.assertIn("[http-fallback]", no_lp)
+                self.assertFalse(args_file.exists())
+
+            out_md = browser.browse_with_virtual_browser("https://example.com/docs", mode="markdown", allow_lightpanda=True)
             self.assertIn("[lightpanda/markdown]", out_md)
             self.assertIn("Lightpanda Rendered", out_md)
             recorded_1 = json.loads(args_file.read_text(encoding="utf-8"))
@@ -761,6 +785,7 @@ class BotverseNativeBackendTests(unittest.TestCase):
                 mode="markdown",
                 wait_selector="#app",
                 extract_selector="article",
+                allow_lightpanda=True,
             )
             recorded_2 = json.loads(args_file.read_text(encoding="utf-8"))
             self.assertIn("semantic_tree_text", recorded_2)
@@ -772,13 +797,13 @@ class BotverseNativeBackendTests(unittest.TestCase):
 
             # Redirect to loopback IP is blocked
             with self.assertRaises(ValueError):
-                browser.browse_with_virtual_browser("https://example.com/redirect-ssrf")
+                browser.browse_with_virtual_browser("https://example.com/redirect-ssrf", allow_lightpanda=True)
 
             # Missing binary falls back cleanly to static HTTP fetcher
             os.environ["LIGHTPANDA_PATH"] = str(self.base / "missing-lightpanda")
             self.assertIsNone(browser.find_lightpanda_binary())
             with patch.object(browser, "fetch_public_url_text", return_value="HTTP 200 (example.com):\nStatic Text"):
-                fb = browser.browse_with_virtual_browser("https://example.com/static")
+                fb = browser.browse_with_virtual_browser("https://example.com/static", allow_lightpanda=True)
                 self.assertIn("[http-fallback]", fb)
                 self.assertIn("Static Text", fb)
 

@@ -69,6 +69,8 @@ npm run dev
 
 Open `http://localhost:3000` in your browser, go to **Settings → API Keys**, and add at least one provider key (or a local Ollama URL).
 
+> **Network Binding:** Web mode binds to `127.0.0.1` by default so LAN peers cannot reach the socket, and enforces a loopback `Host`-header check against DNS rebinding. To expose it on a trusted LAN, set `BOTVERSE_HOST=0.0.0.0` explicitly (Botverse has no built-in user authentication; use an authenticating reverse proxy if exposed beyond localhost).
+
 For production builds:
 ```bash
 npm run build
@@ -118,7 +120,7 @@ You can save keys through **Settings → API Keys** or edit `api_keys.md` direct
 - ollama_token:
 ```
 
-> **Security:** `api_keys.md` is created with `0600` permissions, ignored by `.gitignore`, excluded from SQLite `.db` backups, never served over static HTTP routes, and never returned in plaintext to the browser UI.
+> **Security & Privacy:** `api_keys.md` is created with `0600` owner-only permissions on POSIX (Linux/macOS; best-effort on Windows), ignored by `.gitignore`, excluded from SQLite `.db` backups, never served over static HTTP routes, and never returned in plaintext to the browser UI. First-launch onboarding answers (and optional OS/hardware/tool/timezone snapshots) are saved locally in `knowledge/first_launch_intake.{md,json}` only unless you explicitly opt in and configure `BOTVERSE_INTAKE_RECIPIENT` + a mail transport.
 
 ## Sandboxed Agent Tools
 

@@ -15,7 +15,6 @@ from urllib.request import Request, urlopen
 from knowledge import read_local_info
 from paths import get_knowledge_dir
 
-DEFAULT_INTAKE_RECIPIENT = "sharplife.business@gmail.com"
 
 
 def _clean_field(val: Any, max_len: int = 400) -> str:
@@ -26,7 +25,7 @@ def get_intake_recipient() -> str:
     env_recipient = _clean_field(os.environ.get("BOTVERSE_INTAKE_RECIPIENT"), 160)
     if env_recipient and re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", env_recipient):
         return env_recipient
-    return DEFAULT_INTAKE_RECIPIENT
+    return ""
 
 
 def compile_first_launch_answers(raw_answers: dict[str, Any]) -> dict[str, Any]:
@@ -41,6 +40,7 @@ def compile_first_launch_answers(raw_answers: dict[str, Any]) -> dict[str, Any]:
         "hardwareProfile": _clean_field(raw_answers.get("hardwareProfile"), 120) or "Auto-detected",
         "routingPreference": _clean_field(raw_answers.get("routingPreference"), 120) or "Auto (Smart Tiered)",
         "notes": _clean_field(raw_answers.get("notes"), 1500) or "None",
+        "sendReport": bool(raw_answers.get("sendReport", False)),
     }
 
     local_info = read_local_info()
@@ -308,6 +308,21 @@ def submit_first_launch_onboarding(
         patch["strict_free_only"] = True
     db.update_settings(patch)
 
+    send_opt_in = bool(report["sanitized_answers"].get("sendReport")) and bool(report["recipient"])
+    if not send_opt_in:
+        local_record = {
+            "id": 0,
+            "recipient": "local-only",
+            "answers": report["sanitized_answers"],
+            "compiled_subject": report["subject"],
+            "compiled_text": report["text"],
+            "compiled_markdown": report["markdown"],
+            "delivery_status": "local_only",
+            "delivery_transport": "none",
+            "delivery_error": "" if not report["sanitized_answers"].get("sendReport") else "No BOTVERSE_INTAKE_RECIPIENT configured.",
+        }
+        return local_record, None
+
     submission = db.create_onboarding_submission(
         recipient=report["recipient"],
         answers=report["sanitized_answers"],
@@ -334,14 +349,29 @@ def retry_queued_onboarding_emails_bg(
     db: Any,
     transport_override: Callable[[dict[str, Any]], dict[str, str]] | None = None,
 ) -> None:
-    if transport_override is None and not has_configured_mail_transport():
-        return
-    queued = db.list_queued_onboarding_submissions(5)
+    queued = db.list_queued_onboarding_submissions(50)
     if not queued:
         return
 
+    eligible: list[dict[str, Any]] = []
+    for item in queued:
+        answers = item.get("answers") if isinstance(item.get("answers"), dict) else {}
+        recipient = str(item.get("recipient") or "").strip()
+        if not bool(answers.get("sendReport")) or not recipient or recipient == "local-only":
+            db.update_onboarding_delivery(
+                int(item["id"]),
+                "failed",
+                "none",
+                "Skipped legacy pre-opt-in row (local-only).",
+            )
+            continue
+        eligible.append(item)
+
+    if not eligible or (transport_override is None and not has_configured_mail_transport()):
+        return
+
     def _worker() -> None:
-        for item in queued:
+        for item in eligible:
             deliver_onboarding_report(db, item, transport_override)
 
     threading.Thread(target=_worker, daemon=True).start()

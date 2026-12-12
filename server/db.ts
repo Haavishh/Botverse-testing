@@ -497,6 +497,7 @@ function seedInitialDefaults(db: DatabaseSync): void {
     font_family: 'default',
     verbosity: 'concise',
     strict_free_only: 'false',
+    lightpanda_enabled: 'false',
     active_project_id: String(defaultProjectId),
     user_email: '',
     max_output_tokens: '0',
@@ -559,6 +560,7 @@ export function getSettings(): AppSettings {
     font_family: fontFamily,
     verbosity: map.get('verbosity') === 'detailed' ? 'detailed' : 'concise',
     strict_free_only: map.get('strict_free_only') === 'true',
+    lightpanda_enabled: map.get('lightpanda_enabled') === 'true',
     active_project_id: activeProjRaw ? Number(activeProjRaw) : null,
     user_email: map.get('user_email') ?? '',
     max_output_tokens: maxOutputTokens,
@@ -590,6 +592,7 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   }
   if (partial.verbosity !== undefined) stmt.run('verbosity', partial.verbosity === 'detailed' ? 'detailed' : 'concise');
   if (partial.strict_free_only !== undefined) stmt.run('strict_free_only', String(Boolean(partial.strict_free_only)));
+  if (partial.lightpanda_enabled !== undefined) stmt.run('lightpanda_enabled', String(Boolean(partial.lightpanda_enabled)));
   if (partial.active_project_id !== undefined) {
     stmt.run('active_project_id', partial.active_project_id === null ? '' : String(partial.active_project_id));
   }
@@ -1520,7 +1523,7 @@ export function createBot(input: {
   const hue = Number.isFinite(input.accent_hue) ? Number(input.accent_hue) : 150;
   const tools = Array.isArray(input.tools)
     ? input.tools
-    : (['files', 'memory', 'python_eval', 'terminal', 'web_search', 'fetch_url', 'browser', 'delegate'] as BotToolId[]);
+    : (['files', 'memory', 'python_eval', 'terminal', 'web_search', 'fetch_url', 'delegate'] as BotToolId[]);
   const roleTier = normalizeRoleTier(input.role_tier);
   const teamLabel = String(input.team_label ?? '').trim().slice(0, 32);
   const rawOverride = String(input.model_override ?? '').trim().slice(0, 120);

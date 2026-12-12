@@ -1462,6 +1462,24 @@ export function RightInspector({
               className="h-4 w-4 accent-[#325dc8] dark:accent-[#5b8af5]"
             />
           </label>
+
+          <label className="mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#dedad0] bg-[#f7f6f2] px-3 py-2.5 dark:border-[#272a33] dark:bg-[#121316]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#1c1d21] dark:text-[#e4e5e9]">
+                <span>Lightpanda Browser</span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#6a6e7a] dark:text-[#848996]">
+                Off by default; requires Project Leader / per-bot permission
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.lightpanda_enabled)}
+              onChange={(e) => void onUpdateSettings({ lightpanda_enabled: e.target.checked })}
+              aria-label="Lightpanda Virtual Browser toggle"
+              className="h-4 w-4 accent-[#325dc8] dark:accent-[#5b8af5]"
+            />
+          </label>
         </section>
 
         {/* Live Scheduled Routines */}

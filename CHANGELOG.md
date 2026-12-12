@@ -2,6 +2,19 @@
 
 All notable changes to **Botverse** are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Side-by-side Artifacts pane (`botverse_desktop/ui/artifacts.js`):** code blocks in chat get an **Open in pane** button that shows the code next to the conversation, with a sandboxed live **Preview** for `html`/`svg` blocks (iframe `sandbox="allow-scripts"` plus a CSP that blocks all network access). Works over both `http://` and `file://`.
+
+### Changed
+- **Warm monochrome theme:** new warm dark and paper-light palettes with a single clay accent, and a serif display / system sans body pairing that uses system fonts only by default (no web-font download needed).
+
+### Fixed
+- **Clipboard on GTK WebKit / `file://`:** all copy actions (messages, code blocks, project path, conversation export) now fall back to `document.execCommand('copy')` when `navigator.clipboard` is unavailable.
+- **Null crash in `ConversationCanvas.tsx`:** a message from a deleted bot no longer crashes the React view.
+- `package.json` version aligned with 1.1.0.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added

@@ -25,6 +25,7 @@ export interface BrowseOptions {
   extractSelector?: string;
   maxBytes?: number;
   timeoutMs?: number;
+  allowLightpanda?: boolean;
 }
 
 const versionCache = new Map<string, string>();
@@ -167,6 +168,10 @@ export async function browseWithVirtualBrowser(opts: BrowseOptions): Promise<str
   const timeoutMs = Math.max(2000, Math.min(30000, Math.floor(Number(opts.timeoutMs) || 12000)));
   const waitSelector = String(opts.waitSelector ?? '').trim();
   const extractSelector = String(opts.extractSelector ?? '').trim();
+
+  if (!opts.allowLightpanda) {
+    return fetchHttpFallback(safeUrl, Math.min(maxBytes, 8000), Math.min(timeoutMs, 10000));
+  }
 
   const binaryPath = findLightpandaBinary();
   if (!binaryPath) {

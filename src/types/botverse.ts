@@ -709,6 +709,7 @@ export interface AppSettings {
   font_family?: FontFamilyPreset;
   verbosity: 'concise' | 'detailed';
   strict_free_only: boolean;
+  lightpanda_enabled?: boolean;
   active_project_id: number | null;
   user_email: string;
   max_output_tokens: number;
@@ -731,6 +732,7 @@ export interface OnboardingAnswers {
   hardwareProfile?: string;
   routingPreference?: string;
   notes?: string;
+  sendReport?: boolean;
 }
 
 export interface OnboardingSubmission {

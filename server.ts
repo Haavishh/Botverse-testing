@@ -122,9 +122,11 @@ import {
   testProviderConnection,
 } from './server/orchestrator';
 import { buildZipFromDirectory } from './server/zip';
+import { isAllowedLoopbackHostHeader, isLoopbackBindHost, resolveBindHost } from './server/network';
 import { validatePublicUrl } from './src/lib/routing';
 
 const PORT = Number(process.env.PORT || 3000);
+const HOST = resolveBindHost(process.env.BOTVERSE_HOST);
 const isProduction = process.env.NODE_ENV === 'production';
 const DESKTOP_BUNDLE_DIR = path.resolve(process.cwd(), 'botverse_desktop');
 const SHARED_UI_DIR = path.join(DESKTOP_BUNDLE_DIR, 'ui');
@@ -136,6 +138,15 @@ async function startServer() {
   retryQueuedOnboardingEmailsInBackground();
 
   const app = express();
+  if (isLoopbackBindHost(HOST)) {
+    app.use((req, res, next) => {
+      if (!isAllowedLoopbackHostHeader(req.headers.host)) {
+        res.status(403).json({ error: 'Forbidden: invalid Host header for loopback-only server.' });
+        return;
+      }
+      next();
+    });
+  }
   app.use(express.json({ limit: '48mb' }));
 
   // --- Bootstrap ---
@@ -1308,8 +1319,14 @@ async function startServer() {
 
   const httpServer = http.createServer(app);
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Botverse server running at http://localhost:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    const displayHost = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
+    console.log(`Botverse server running at http://${displayHost}:${PORT} (bound to ${HOST})`);
+    if (!isLoopbackBindHost(HOST)) {
+      console.warn(
+        `[SECURITY WARNING] Botverse is bound to ${HOST} without built-in authentication. Expose only on trusted networks or behind an authenticating reverse proxy.`,
+      );
+    }
   });
 }
 

@@ -1816,6 +1816,45 @@
       guardCard.append(guardCopy, guardSwitch);
       sec.appendChild(guardCard);
 
+      const lpCard = document.createElement('div');
+      lpCard.className = 'guardrail-card';
+      const lpCopy = document.createElement('div');
+      lpCopy.className = 'guardrail-copy';
+      const lpTitle = document.createElement('strong');
+      lpTitle.textContent = 'Lightpanda Virtual Browser';
+      const lpSub = document.createElement('div');
+      lpSub.className = 'muted-note';
+      lpSub.textContent =
+        'Off by default. When enabled, only the Project Leader (or bots with Browser permission) can invoke Lightpanda.';
+      lpCopy.append(lpTitle, lpSub);
+
+      const lpSwitch = document.createElement('label');
+      lpSwitch.className = 'guardrail-switch';
+      const lpChk = document.createElement('input');
+      lpChk.id = 'chk-settings-lightpanda';
+      lpChk.type = 'checkbox';
+      lpChk.checked = Boolean(state.settings.lightpanda_enabled);
+      const lpTxt = document.createElement('span');
+      lpTxt.textContent = lpChk.checked ? 'Enabled' : 'Off';
+      lpChk.addEventListener('change', async () => {
+        try {
+          state.settings = await Bridge.updateSettings({ lightpanda_enabled: lpChk.checked });
+          lpTxt.textContent = state.settings.lightpanda_enabled ? 'Enabled' : 'Off';
+          renderHeader();
+          showToast(
+            state.settings.lightpanda_enabled
+              ? 'Lightpanda Virtual Browser enabled (Leader / per-bot gated).'
+              : 'Lightpanda Virtual Browser turned off.'
+          );
+        } catch (err) {
+          lpChk.checked = Boolean(state.settings.lightpanda_enabled);
+          showToast(err.message || 'Could not update Lightpanda setting.', true);
+        }
+      });
+      lpSwitch.append(lpChk, lpTxt);
+      lpCard.append(lpCopy, lpSwitch);
+      sec.appendChild(lpCard);
+
       const currentActiveBot = activeBot();
       const secondaryBuiltInPresets = {
         gemini: new Set(['gemini flash-lite', 'gemini neon']),

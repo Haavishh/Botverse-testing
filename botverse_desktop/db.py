@@ -546,6 +546,7 @@ class BotverseDB:
             "font_family": "default",
             "verbosity": "concise",
             "strict_free_only": "false",
+            "lightpanda_enabled": "false",
             "active_project_id": str(default_project_id),
             "user_email": "",
             "max_output_tokens": "0",
@@ -612,6 +613,7 @@ class BotverseDB:
                 "font_family": self._sanitize_font_family(data.get("font_family", "default")),
                 "verbosity": "detailed" if data.get("verbosity") == "detailed" else "concise",
                 "strict_free_only": data.get("strict_free_only", "false") == "true",
+                "lightpanda_enabled": data.get("lightpanda_enabled", "false") == "true",
                 "active_project_id": int(active_raw) if active_raw.isdigit() else None,
                 "user_email": data.get("user_email", ""),
                 "max_output_tokens": max_tokens_val,
@@ -640,6 +642,8 @@ class BotverseDB:
                 self.conn.execute(upsert, ("verbosity", "detailed" if partial["verbosity"] == "detailed" else "concise"))
             if "strict_free_only" in partial:
                 self.conn.execute(upsert, ("strict_free_only", "true" if partial["strict_free_only"] else "false"))
+            if "lightpanda_enabled" in partial:
+                self.conn.execute(upsert, ("lightpanda_enabled", "true" if partial["lightpanda_enabled"] else "false"))
             if "active_project_id" in partial:
                 val = "" if partial["active_project_id"] is None else str(int(partial["active_project_id"]))
                 self.conn.execute(upsert, ("active_project_id", val))
@@ -1445,7 +1449,7 @@ class BotverseDB:
             raise ValueError("Agent name is required.")
         tools = payload.get("tools")
         if not isinstance(tools, list):
-            tools = ["files", "memory", "python_eval", "terminal", "web_search", "fetch_url", "browser", "delegate"]
+            tools = ["files", "memory", "python_eval", "terminal", "web_search", "fetch_url", "delegate"]
         provider_id = payload.get("provider_id")
         provider_val = int(provider_id) if provider_id not in (None, "") else None
         raw_override = str(payload.get("model_override", "") or "").strip()[:120]

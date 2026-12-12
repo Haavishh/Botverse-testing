@@ -113,15 +113,52 @@ function ToolTraceChip({ record }: { record: ToolExecutionRecord }) {
   );
 }
 
+const FALLBACK_BOT: Bot = {
+  id: -1,
+  project_id: -1,
+  name: 'Deleted bot',
+  description: '',
+  system_prompt: '',
+  provider_id: null,
+  tools: [],
+  accent_hue: 220,
+  avatar_seed: 0,
+  role_tier: 'Specialist',
+  team_label: '',
+  created_at: '',
+};
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to legacy path (GTK WebKit / non-secure contexts)
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 function CopyMessageButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
+    if (await copyTextWithFallback(text)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore clipboard restriction
     }
   };
   return (
@@ -1723,7 +1760,7 @@ export function ConversationCanvas({
                     );
                   }
 
-                  const responderBot = bots.find((b) => b.id === msg.sender_bot_id) ?? activeBot;
+                  const responderBot: Bot = bots.find((b) => b.id === msg.sender_bot_id) ?? activeBot ?? FALLBACK_BOT;
                   const delegations = extractDelegationsFromMessage(msg, bots, responderBot);
                   const uniquePeers: {
                     name: string;

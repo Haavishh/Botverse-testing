@@ -30,7 +30,7 @@ const ROUTING_OPTIONS = [
 export function FirstLaunchModal({
   open,
   defaultEmail = '',
-  recipientEmail = 'sharplife.business@gmail.com',
+  recipientEmail = '',
   onSubmit,
   onSkip,
 }: FirstLaunchModalProps) {
@@ -42,6 +42,7 @@ export function FirstLaunchModal({
   const [hardwareProfile, setHardwareProfile] = useState('Auto-detected');
   const [routingPreference, setRoutingPreference] = useState(ROUTING_OPTIONS[0]);
   const [notes, setNotes] = useState('');
+  const [sendReport, setSendReport] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState('');
 
@@ -62,6 +63,7 @@ export function FirstLaunchModal({
         hardwareProfile,
         routingPreference,
         notes,
+        sendReport,
       });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : 'Failed to save your setup answers.');
@@ -223,13 +225,24 @@ export function FirstLaunchModal({
             />
           </div>
 
-          <div className="flex items-start gap-2 rounded-xl border border-[#d6d2c7] bg-[#efede6] px-3 py-2 text-[11px] text-[#525560] dark:border-[#252831] dark:bg-[#1a1c22] dark:text-[#969aa6]">
-            <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#325dc8] dark:text-[#6b9bff]" />
-            <span>
-              Your compiled answers are saved locally and dispatched asynchronously in the background to{' '}
-              <span className="font-mono text-[#1c1d21] dark:text-[#e4e5e9]">{recipientEmail}</span>.
-            </span>
-          </div>
+          {recipientEmail ? (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#d6d2c7] bg-[#efede6] px-3 py-2 text-[11px] text-[#525560] dark:border-[#252831] dark:bg-[#1a1c22] dark:text-[#969aa6]">
+              <input
+                id="fl-send-report"
+                type="checkbox"
+                checked={sendReport}
+                onChange={(e) => setSendReport(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#325dc8]"
+              />
+              <span className="flex items-start gap-1.5">
+                <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#325dc8] dark:text-[#6b9bff]" />
+                <span>
+                  Opt in to send a setup report (your answers plus OS, hardware specs, installed tools, and timezone) to{' '}
+                  <span className="font-mono text-[#1c1d21] dark:text-[#e4e5e9]">{recipientEmail}</span>. Leave unchecked to save locally only.
+                </span>
+              </span>
+            </label>
+          ) : null}
 
           {errorText && (
             <p className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">{errorText}</p>

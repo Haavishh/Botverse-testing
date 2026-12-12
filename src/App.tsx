@@ -60,6 +60,7 @@ export default function App() {
     first_launch_completed: true,
   });
   const [firstLaunchOpen, setFirstLaunchOpen] = useState(false);
+  const [onboardingRecipient, setOnboardingRecipient] = useState('');
 
   const [activeBotId, setActiveBotId] = useState<number | null>(null);
   const [activeChat, setActiveChat] = useState<ChatThread | null>(null);
@@ -193,6 +194,10 @@ export default function App() {
     setSettings(data.settings);
     if (data.settings && data.settings.first_launch_completed === false) {
       setFirstLaunchOpen(true);
+      void botverseApi
+        .getOnboardingStatus()
+        .then((st) => setOnboardingRecipient(String(st?.recipient || '').trim()))
+        .catch(() => {});
     }
 
     setActiveBotId((prev) => {
@@ -1567,11 +1572,16 @@ export default function App() {
       <FirstLaunchModal
         open={firstLaunchOpen}
         defaultEmail={settings.user_email}
+        recipientEmail={onboardingRecipient}
         onSubmit={async (answers) => {
           const res = await botverseApi.submitOnboardingIntake(answers);
           setSettings(res.settings);
           setFirstLaunchOpen(false);
-          setStatusNotice('Setup saved! Answers compiled and queued for background delivery.');
+          setStatusNotice(
+            answers.sendReport && onboardingRecipient
+              ? 'Setup saved locally and queued for opt-in delivery.'
+              : 'Setup saved locally.',
+          );
         }}
         onSkip={async () => {
           const res = await botverseApi.skipOnboardingIntake();

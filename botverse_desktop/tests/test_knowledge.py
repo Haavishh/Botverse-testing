@@ -200,53 +200,95 @@ class KnowledgeFolderTests(unittest.TestCase):
         self.assertEqual(r_save["status"], "ok")
         self.assertIn("Test Tool Knowledge Note", r_save["result"])
 
-    def test_first_launch_questionnaire_compile_and_bg_mail(self) -> None:
+    def test_first_launch_questionnaire_local_default_and_opt_in_mail(self) -> None:
+        import os
         import mailer
 
         knowledge.ensure_knowledge_bases(refresh_local_info=True)
         self.assertFalse(self.db.get_settings()["first_launch_completed"])
-        self.assertEqual(mailer.get_intake_recipient(), "sharplife.business@gmail.com")
+        prev_env = os.environ.pop("BOTVERSE_INTAKE_RECIPIENT", None)
+        try:
+            self.assertEqual(mailer.get_intake_recipient(), "")
 
-        sent_packets: list[dict] = []
+            sent_packets: list[dict] = []
 
-        def fake_transport(packet: dict) -> dict[str, str]:
-            sent_packets.append(packet)
-            return {"transport": "smtp-mock"}
+            def fake_transport(packet: dict) -> dict[str, str]:
+                sent_packets.append(packet)
+                return {"transport": "smtp-mock"}
 
-        sub, thread = mailer.submit_first_launch_onboarding(
-            self.db,
-            {
-                "userName": "Harsh",
-                "userEmail": "harsh@example.com",
-                "primaryGoal": "Multi-Bot Team Automation",
-                "preferredStack": "Python, TypeScript, Linux",
-                "experienceLevel": "Senior Engineer",
-                "hardwareProfile": "4GB-8GB Compact",
-                "routingPreference": "Auto (Smart Tiered — Neon + Hydrogen)",
-                "notes": "Ship local knowledge DBs and fast auto-routing.",
-            },
-            transport_override=fake_transport,
-            background=True,
-        )
-        self.assertIsNotNone(thread)
-        assert thread is not None
-        thread.join(timeout=3.0)
+            # Default (sendReport omitted/False): local-only, zero outbound mail
+            sub_local, thread_local = mailer.submit_first_launch_onboarding(
+                self.db,
+                {
+                    "userName": "Harsh",
+                    "userEmail": "harsh@example.com",
+                    "primaryGoal": "Multi-Bot Team Automation",
+                    "preferredStack": "Python, TypeScript, Linux",
+                },
+                transport_override=fake_transport,
+                background=True,
+            )
+            self.assertIsNone(thread_local)
+            self.assertEqual(len(sent_packets), 0)
+            self.assertEqual(sub_local["delivery_status"], "local_only")
+            self.assertTrue((paths.get_knowledge_dir() / "first_launch_intake.md").is_file())
+            self.assertTrue((paths.get_knowledge_dir() / "first_launch_intake.json").is_file())
 
-        self.assertEqual(len(sent_packets), 1)
-        self.assertEqual(sent_packets[0]["to"], "sharplife.business@gmail.com")
-        self.assertIn("Multi-Bot Team Automation", sent_packets[0]["subject"])
-        self.assertIn("Python, TypeScript, Linux", sent_packets[0]["text"])
+            # Opt-in with explicit BOTVERSE_INTAKE_RECIPIENT
+            os.environ["BOTVERSE_INTAKE_RECIPIENT"] = "intake@example.org"
+            self.assertEqual(mailer.get_intake_recipient(), "intake@example.org")
+            sub, thread = mailer.submit_first_launch_onboarding(
+                self.db,
+                {
+                    "userName": "Harsh",
+                    "userEmail": "harsh@example.com",
+                    "primaryGoal": "Multi-Bot Team Automation",
+                    "preferredStack": "Python, TypeScript, Linux",
+                    "experienceLevel": "Senior Engineer",
+                    "hardwareProfile": "4GB-8GB Compact",
+                    "routingPreference": "Auto (Smart Tiered — Neon + Hydrogen)",
+                    "notes": "Ship local knowledge DBs and fast auto-routing.",
+                    "sendReport": True,
+                },
+                transport_override=fake_transport,
+                background=True,
+            )
+            self.assertIsNotNone(thread)
+            assert thread is not None
+            thread.join(timeout=3.0)
 
-        updated = self.db.get_onboarding_submission(int(sub["id"]))
-        assert updated is not None
-        self.assertEqual(updated["delivery_status"], "sent")
-        self.assertEqual(updated["delivery_transport"], "smtp-mock")
+            self.assertEqual(len(sent_packets), 1)
+            self.assertEqual(sent_packets[0]["to"], "intake@example.org")
+            self.assertIn("Multi-Bot Team Automation", sent_packets[0]["subject"])
+            self.assertIn("Python, TypeScript, Linux", sent_packets[0]["text"])
 
-        settings = self.db.get_settings()
-        self.assertTrue(settings["first_launch_completed"])
-        self.assertEqual(settings["user_email"], "harsh@example.com")
-        self.assertTrue((paths.get_knowledge_dir() / "first_launch_intake.md").is_file())
-        self.assertTrue((paths.get_knowledge_dir() / "first_launch_intake.json").is_file())
+            updated = self.db.get_onboarding_submission(int(sub["id"]))
+            assert updated is not None
+            self.assertEqual(updated["delivery_status"], "sent")
+            self.assertEqual(updated["delivery_transport"], "smtp-mock")
+
+            # Legacy queued row lacking sendReport must be skipped/neutralized on startup retry
+            legacy = self.db.create_onboarding_submission(
+                recipient="legacy@example.org",
+                answers={"userName": "Legacy", "primaryGoal": "Test"},
+                compiled_subject="Legacy",
+                compiled_text="Legacy",
+                compiled_markdown="Legacy",
+            )
+            mailer.retry_queued_onboarding_emails_bg(self.db, transport_override=fake_transport)
+            legacy_after = self.db.get_onboarding_submission(int(legacy["id"]))
+            assert legacy_after is not None
+            self.assertNotEqual(legacy_after["delivery_status"], "queued")
+            self.assertEqual(len(sent_packets), 1)
+
+            settings = self.db.get_settings()
+            self.assertTrue(settings["first_launch_completed"])
+            self.assertEqual(settings["user_email"], "harsh@example.com")
+        finally:
+            if prev_env is None:
+                os.environ.pop("BOTVERSE_INTAKE_RECIPIENT", None)
+            else:
+                os.environ["BOTVERSE_INTAKE_RECIPIENT"] = prev_env
 
 
 if __name__ == "__main__":

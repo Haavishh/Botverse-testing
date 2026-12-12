@@ -713,6 +713,32 @@
     }
   }
 
+  // Clipboard with legacy fallback (navigator.clipboard is missing on file:// / some GTK WebKit builds).
+  async function copyTextFallback(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {
+      /* fall through */
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function renderSafeMarkdown(container, markdown) {
     container.replaceChildren();
     const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n');
@@ -745,14 +771,29 @@
         copyBtn.className = 'btn-link-sm';
         copyBtn.textContent = 'Copy';
         copyBtn.addEventListener('click', () => {
-          navigator.clipboard?.writeText(codeText);
-          copyBtn.textContent = 'Copied';
-          setTimeout(() => {
-            copyBtn.textContent = 'Copy';
-          }, 1400);
+          copyTextFallback(codeText).then((ok) => {
+            copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
+            setTimeout(() => {
+              copyBtn.textContent = 'Copy';
+            }, 1400);
+          });
         });
+        const headActions = document.createElement('span');
+        headActions.className = 'code-block-actions';
+        if (window.BotverseArtifacts && typeof window.BotverseArtifacts.open === 'function') {
+          const paneBtn = document.createElement('button');
+          paneBtn.type = 'button';
+          paneBtn.className = 'btn-link-sm';
+          paneBtn.textContent = 'Open in pane';
+          paneBtn.title = 'View side-by-side with the chat';
+          paneBtn.addEventListener('click', () => {
+            window.BotverseArtifacts.open({ lang, code: codeText });
+          });
+          headActions.appendChild(paneBtn);
+        }
+        headActions.appendChild(copyBtn);
         head.appendChild(langSpan);
-        head.appendChild(copyBtn);
+        head.appendChild(headActions);
 
         const pre = document.createElement('pre');
         pre.className = 'code-block-pre';

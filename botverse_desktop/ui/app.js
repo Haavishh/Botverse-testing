@@ -114,6 +114,7 @@
       font_family: 'default',
       verbosity: 'concise',
       strict_free_only: false,
+      lightpanda_enabled: false,
       active_project_id: null,
       max_output_tokens: 0,
       local_max_ram_mb: 4096,
@@ -2101,15 +2102,38 @@
       .join('\n---\n\n');
   }
 
-  function copyTextToClipboard(text, successMsg) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard
-        .writeText(text)
-        .then(() => showToast(successMsg))
-        .catch(() => showToast('Clipboard access denied.', true));
-    } else {
-      showToast('Clipboard not available.', true);
+  // Clipboard with legacy fallback: navigator.clipboard is undefined on file:// and
+  // some GTK WebKit builds, so fall back to a hidden textarea + execCommand('copy').
+  async function copyTextRaw(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {
+      /* fall through to legacy path */
     }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function copyTextToClipboard(text, successMsg) {
+    copyTextRaw(text).then((ok) => {
+      if (ok) showToast(successMsg);
+      else showToast('Clipboard access denied.', true);
+    });
   }
 
   function toggleBulkMode(forceValue) {
@@ -2734,11 +2758,12 @@
         copyBtn.className = 'btn-link-sm';
         copyBtn.textContent = 'Copy message';
         copyBtn.addEventListener('click', () => {
-          navigator.clipboard?.writeText(msg.content);
-          copyBtn.textContent = 'Copied';
-          setTimeout(() => {
-            copyBtn.textContent = 'Copy message';
-          }, 1400);
+          copyTextRaw(msg.content).then((ok) => {
+            copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
+            setTimeout(() => {
+              copyBtn.textContent = 'Copy message';
+            }, 1400);
+          });
         });
         foot.appendChild(copyBtn);
         body.appendChild(foot);
@@ -7506,12 +7531,8 @@
     $('btn-copy-project-path')?.addEventListener('click', async () => {
       const txt = $('location-current-path')?.textContent || '';
       if (!txt) return;
-      try {
-        await navigator.clipboard.writeText(txt);
-        showToast('Copied tracked project folder path.');
-      } catch {
-        showToast(txt);
-      }
+      if (await copyTextRaw(txt)) showToast('Copied tracked project folder path.');
+      else showToast(txt);
     });
     $('btn-open-project-folder')?.addEventListener('click', async () => {
       if (!state.locationModalProjectId) return;
@@ -8672,10 +8693,9 @@
   }
 
   async function copyConversationMarkdown() {
-    try {
-      await navigator.clipboard.writeText(buildConversationExportMarkdown());
+    if (await copyTextRaw(buildConversationExportMarkdown())) {
       showToast('Copied conversation Markdown to clipboard.');
-    } catch {
+    } else {
       showToast('Could not copy to clipboard.', true);
     }
   }
@@ -8739,11 +8759,28 @@
     $('onboarding-checklist-modal')?.classList.add('hidden');
   }
 
-  function openFirstLaunchModal() {
+  async function openFirstLaunchModal() {
     const modal = $('first-launch-modal');
     if (!modal) return;
     if ($('fl-desktop-email') && state.settings?.user_email) {
       $('fl-desktop-email').value = state.settings.user_email;
+    }
+    state.onboardingRecipient = '';
+    const wrap = $('fl-desktop-send-report-wrap');
+    const cb = $('fl-desktop-send-report');
+    const recEl = $('fl-desktop-recipient');
+    if (cb) cb.checked = false;
+    wrap?.classList.add('hidden');
+    try {
+      const status = await Bridge.getOnboardingStatus();
+      const rec = String(status?.recipient || '').trim();
+      state.onboardingRecipient = rec;
+      if (rec && wrap && recEl) {
+        recEl.textContent = rec;
+        wrap.classList.remove('hidden');
+      }
+    } catch (_) {
+      /* keep opt-in hidden if status check fails */
     }
     state.firstLaunchModalOpen = true;
     modal.classList.remove('hidden');
@@ -8768,13 +8805,14 @@
         hardwareProfile: routingVal.includes('4GB') ? '4GB-8GB Compact' : 'Standard / High-End',
         routingPreference: routingVal,
         notes: $('fl-desktop-notes')?.value || '',
+        sendReport: Boolean(state.onboardingRecipient && $('fl-desktop-send-report')?.checked),
       };
       const res = await Bridge.submitOnboardingIntake(payload);
       if (res?.settings) {
         state.settings = res.settings;
       }
       closeFirstLaunchModal();
-      showToast('Setup saved! Answers compiled for background delivery.');
+      showToast(payload.sendReport && state.onboardingRecipient ? 'Setup saved locally and queued for opt-in delivery.' : 'Setup saved locally.');
     } catch (err) {
       showToast(err.message || 'Could not save setup answers.', true);
     } finally {
