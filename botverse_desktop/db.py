@@ -138,8 +138,11 @@ class BotverseDB:
         self.conn.execute("PRAGMA journal_mode = WAL;")
         self.conn.execute("PRAGMA foreign_keys = ON;")
         self.conn.execute("PRAGMA synchronous = NORMAL;")
-        # Cap SQLite page cache to ~4 MB to stay comfortably under 85-120 MB total RAM
-        self.conn.execute("PRAGMA cache_size = -4000;")
+        # Cap SQLite page cache to ~2 MB, disable mmap, and keep temp sorts off heap
+        self.conn.execute("PRAGMA cache_size = -2000;")
+        self.conn.execute("PRAGMA mmap_size = 0;")
+        self.conn.execute("PRAGMA temp_store = FILE;")
+        self.conn.execute("PRAGMA journal_size_limit = 4194304;")
 
     def _init_schema(self) -> None:
         self.conn.executescript(
@@ -1063,6 +1066,7 @@ class BotverseDB:
         self, provider: str, api_key: str | None = None, base_url: str | None = None
     ) -> dict[str, Any]:
         slug = str(provider or "").strip().lower()
+        self._vault_routes_synced = False
         vault_status = self.vault.set_credential(slug, api_key=api_key, base_url=base_url)
         with _DB_LOCK:
             self._sync_vault_routes()
@@ -1072,6 +1076,7 @@ class BotverseDB:
     def clear_vault_credential(self, provider: str) -> dict[str, Any]:
         slug = str(provider or "").strip().lower()
         prev_ollama = self.vault.get_ollama_base_url() if slug == "ollama" else ""
+        self._vault_routes_synced = False
         vault_status = self.vault.clear_credential(slug)
         if slug == "ollama" and prev_ollama:
             with _DB_LOCK:
@@ -1084,9 +1089,18 @@ class BotverseDB:
 
     def list_providers(self) -> list[dict[str, Any]]:
         with _DB_LOCK:
-            self._reset_stale_daily_counts()
-            self._sync_vault_routes()
-            self.conn.commit()
+            today = _utc_today()
+            dirty = False
+            if getattr(self, "_last_daily_reset_date", None) != today:
+                self._reset_stale_daily_counts()
+                self._last_daily_reset_date = today
+                dirty = True
+            if not getattr(self, "_vault_routes_synced", False):
+                self._sync_vault_routes()
+                self._vault_routes_synced = True
+                dirty = True
+            if dirty:
+                self.conn.commit()
             rows = self.conn.execute("SELECT * FROM keys ORDER BY priority ASC, id ASC").fetchall()
             ollama_url = self.vault.get_ollama_base_url()
             result: list[dict[str, Any]] = []
@@ -1944,9 +1958,16 @@ class BotverseDB:
             "created_at": str(r["created_at"]),
         }
 
-    def list_messages(self, chat_id: int) -> list[dict[str, Any]]:
+    def list_messages(self, chat_id: int, limit: int | None = None) -> list[dict[str, Any]]:
         with _DB_LOCK:
-            rows = self.conn.execute("SELECT * FROM messages WHERE chat_id = ? ORDER BY id ASC", (chat_id,)).fetchall()
+            if limit is not None and int(limit) > 0:
+                rows = self.conn.execute(
+                    "SELECT * FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+                    (chat_id, int(limit)),
+                ).fetchall()
+                rows.reverse()
+            else:
+                rows = self.conn.execute("SELECT * FROM messages WHERE chat_id = ? ORDER BY id ASC", (chat_id,)).fetchall()
             return [self._map_message_row(r) for r in rows]
 
     def insert_message(
@@ -1981,7 +2002,7 @@ class BotverseDB:
                     sender_bot_id,
                     sender_bot_name,
                     content,
-                    json.dumps(tools_used or []),
+                    json.dumps([{**t, "result": str(t.get("result", ""))[:1000]} if isinstance(t, dict) else t for t in (tools_used or [])]),
                     json.dumps(attachments or []),
                     model_trace,
                     clean_tier,

@@ -511,7 +511,7 @@ class BotverseApi:
     def load_chat_messages(self, chat_id: int) -> dict[str, Any]:
         cid = int(chat_id)
         return {
-            "messages": self.db.list_messages(cid),
+            "messages": self.db.list_messages(cid, limit=60),
             "activeTask": self.db.get_running_task_for_chat(cid),
         }
 
@@ -930,14 +930,27 @@ def _apply_gtk_webkit_gpu_settings(window: Any, gpu_profile: dict[str, Any]) -> 
             gi.require_version("WebKit2", "4.1")
             from gi.repository import WebKit2  # type: ignore[import-not-found]
 
+            # Minimize WebKit2GTK RSS: use DOCUMENT_VIEWER cache model instead of WEB_BROWSER
+            web_ctx = getattr(webview_widget, "get_context", lambda: None)() or WebKit2.WebContext.get_default()
+            cache_enum = getattr(WebKit2, "CacheModel", None)
+            if web_ctx is not None and cache_enum is not None and hasattr(web_ctx, "set_cache_model"):
+                web_ctx.set_cache_model(cache_enum.DOCUMENT_VIEWER)
             policy_enum = getattr(WebKit2, "HardwareAccelerationPolicy", None)
             if policy_enum is not None and hasattr(wk_settings, "set_hardware_acceleration_policy"):
-                policy = policy_enum.ALWAYS if use_hw else policy_enum.NEVER
+                policy = policy_enum.ON_DEMAND if use_hw else policy_enum.NEVER
                 wk_settings.set_hardware_acceleration_policy(policy)
         except Exception:
             pass
+        if hasattr(wk_settings, "set_enable_page_cache"):
+            wk_settings.set_enable_page_cache(False)
+        if hasattr(wk_settings, "set_enable_offline_web_application_cache"):
+            wk_settings.set_enable_offline_web_application_cache(False)
         if hasattr(wk_settings, "set_enable_webgl"):
-            wk_settings.set_enable_webgl(use_hw)
+            wk_settings.set_enable_webgl(False)
+        if hasattr(wk_settings, "set_enable_mediasource"):
+            wk_settings.set_enable_mediasource(False)
+        if hasattr(wk_settings, "set_enable_media_stream"):
+            wk_settings.set_enable_media_stream(False)
         if hasattr(wk_settings, "set_enable_accelerated_2d_canvas"):
             wk_settings.set_enable_accelerated_2d_canvas(use_hw)
         if hasattr(wk_settings, "set_enable_smooth_scrolling"):
@@ -982,12 +995,16 @@ def _start_loopback_http_server(api: BotverseApi, ui_dir: Path, port: int = 0) -
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0:
                 return {}
+            if length > 16 * 1024 * 1024:
+                raise ValueError("Request body exceeds 16 MB limit.")
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             try:
                 parsed = json.loads(raw)
                 return parsed if isinstance(parsed, dict) else {}
             except Exception:
                 return {}
+            finally:
+                del raw
 
         def _handle_error(self, exc: Exception) -> None:
             if isinstance(exc, PermissionError):
@@ -1098,7 +1115,19 @@ def _start_loopback_http_server(api: BotverseApi, ui_dir: Path, port: int = 0) -
                         return self._send_json(403, {"error": "Invalid backup path."})
                     if not backup_target.is_file():
                         return self._send_json(404, {"error": "Backup file not found."})
-                    return self._send_bytes(200, backup_target.read_bytes(), "application/octet-stream")
+                    file_size = backup_target.stat().st_size
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(file_size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    with backup_target.open("rb") as fh:
+                        while True:
+                            chunk = fh.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                    return
 
                 if route.startswith("/api/"):
                     return self._send_json(404, {"error": f"Unknown GET route: {route}"})
@@ -1374,7 +1403,11 @@ def _start_loopback_http_server(api: BotverseApi, ui_dir: Path, port: int = 0) -
             except Exception as exc:
                 self._handle_error(exc)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), LoopbackHandler)
+    class _BoundedLoopbackServer(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    server = _BoundedLoopbackServer(("127.0.0.1", port), LoopbackHandler)
     actual_port = int(server.server_address[1])
     thread = threading.Thread(target=server.serve_forever, name="botverse-loopback-http", daemon=True)
     thread.start()
@@ -1390,6 +1423,8 @@ def _ensure_stdio_streams() -> None:
 
 
 def main() -> None:
+    os.environ.setdefault("MALLOC_ARENA_MAX", "2")
+    os.environ.setdefault("MALLOC_TRIM_THRESHOLD_", "131072")
     _ensure_stdio_streams()
     db = BotverseDB()
     settings = db.get_settings()

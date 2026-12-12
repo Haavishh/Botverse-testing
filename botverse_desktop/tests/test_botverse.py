@@ -2422,11 +2422,53 @@ class BotverseNativeBackendTests(unittest.TestCase):
         self.assertIn("--filesystem=home", flatpak_yml)
 
 
+
+
+class TestRamBudgetOptimizations(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmp.name) / "ram_test.sqlite3"
+        self.db = BotverseDB(self.db_path)
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self._tmp.cleanup()
+
+    def test_list_messages_limit_returns_latest_chronological(self) -> None:
+        proj = self.db.create_project("RAM Proj", str(Path(self._tmp.name) / "ws1"))
+        bot = self.db.create_bot({"name": "RAM Bot", "project_id": int(proj["id"])})
+        chat = self.db.get_or_create_chat(int(bot["id"]), int(proj["id"]))
+        cid = int(chat["id"])
+        for i in range(10):
+            self.db.insert_message(cid, "user", f"msg-{i}")
+        recent = self.db.list_messages(cid, limit=4)
+        self.assertEqual([m["content"] for m in recent], ["msg-6", "msg-7", "msg-8", "msg-9"])
+
+    def test_insert_message_truncates_large_tool_result(self) -> None:
+        proj = self.db.create_project("Tool Trunc Proj", str(Path(self._tmp.name) / "ws2"))
+        bot = self.db.create_bot({"name": "Trunc Bot", "project_id": int(proj["id"])})
+        chat = self.db.get_or_create_chat(int(bot["id"]), int(proj["id"]))
+        cid = int(chat["id"])
+        big_result = "X" * 5000
+        msg = self.db.insert_message(
+            cid,
+            "assistant",
+            "done",
+            tools_used=[{"name": "read_file", "status": "ok", "args": {}, "result": big_result}],
+        )
+        stored_res = msg["tools_used"][0]["result"]
+        self.assertLessEqual(len(stored_res), 1000)
+
+    def test_terminal_pool_caps_at_four_idle_projects(self) -> None:
+        with terminals._pools_lock:
+            terminals._pools.clear()
+        for pid in range(100, 107):
+            terminals._get_pool(pid)
+        with terminals._pools_lock:
+            self.assertLessEqual(len(terminals._pools), 4)
+            self.assertIn(106, terminals._pools)
+            terminals._pools.clear()
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-
-
-
-

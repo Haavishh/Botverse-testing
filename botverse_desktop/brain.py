@@ -62,6 +62,7 @@ SUBAGENT_FAST_MODEL = "gemini-3.1-flash-lite"
 _LOCAL_AI_LOCK = threading.Lock()
 _ACTIVE_LOCAL_AI_RUNS = 0
 _API_CONCURRENCY_SEMAPHORE = threading.BoundedSemaphore(2)
+_TASK_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="botverse-task")
 
 PERSONALITY_HIDDEN_PROMPTS: dict[str, str] = {
     "neutral": "",
@@ -1761,7 +1762,7 @@ def _run_single_turn_completion_inner(
                 if bundled
                 else ""
             )
-            skills_markdown.append(f"{header}{file_list}\n{str(s['content'])[:6000]}")
+            skills_markdown.append(f"{header}{file_list}\n{str(s['content'])[:3000]}")
     recalled_memories = (
         []
         if minimal_prompt
@@ -1814,6 +1815,17 @@ def _run_single_turn_completion_inner(
         + len(user_prompt)
         + sum(len(str(m.get("content") or "")) for m in history_messages[-12:])
     )
+
+    normalized_att_texts: list[tuple[str, str]] = []
+    for att in attachments:
+        if isinstance(att, dict):
+            if att.get("base64Data") and att.get("mimeType") == "application/pdf":
+                pdf_text = extract_pdf_base64_text(str(att.get("base64Data") or ""))
+                normalized_att_texts.append((f"[Attached PDF: {att.get('name', 'document.pdf')}]", pdf_text))
+            elif att.get("textContent"):
+                normalized_att_texts.append((f"[Attached file: {att.get('name', 'file')}]", str(att.get("textContent") or "")[:24000]))
+            att.pop("base64Data", None)
+            att.pop("textContent", None)
 
     bot_model_override = str(bot.get("model_override") or "").strip()
     bot_preferred_pid = int(bot["provider_id"]) if bot.get("provider_id") is not None else None
@@ -1892,15 +1904,9 @@ def _run_single_turn_completion_inner(
                     for m in recent_history
                 ]
 
-                current_parts: list[dict[str, Any]] = []
-                for att in attachments:
-                    if att.get("base64Data") and att.get("mimeType") == "application/pdf":
-                        pdf_text = extract_pdf_base64_text(str(att["base64Data"]))
-                        current_parts.append({"text": f"[Attached PDF: {att.get('name', 'document.pdf')}]\n{pdf_text}"})
-                    elif att.get("textContent"):
-                        current_parts.append(
-                            {"text": f"[Attached file: {att.get('name', 'file')}]\n{str(att['textContent'])[:24000]}"}
-                        )
+                current_parts: list[dict[str, Any]] = [
+                    {"text": f"{label}\n{body}"} for label, body in normalized_att_texts
+                ]
                 current_parts.append({"text": user_prompt})
                 contents.append({"role": "user", "parts": current_parts})
 
@@ -1993,12 +1999,9 @@ def _run_single_turn_completion_inner(
                     include_aux_tools=not minimal_prompt,
                     source=source,
                 )
-                att_blocks: list[str] = []
-                for att in attachments:
-                    if att.get("base64Data") and att.get("mimeType") == "application/pdf":
-                        att_blocks.append(f"[Attached PDF: {att.get('name', 'doc.pdf')}]\n{extract_pdf_base64_text(str(att['base64Data']))}")
-                    elif att.get("textContent"):
-                        att_blocks.append(f"[Attached file: {att.get('name', 'file')}]\n{str(att['textContent'])[:12000]}")
+                att_blocks: list[str] = [
+                    f"{label}\n{body[:12000]}" for label, body in normalized_att_texts
+                ]
                 combined_prompt = ("\n\n".join(att_blocks) + "\n\n" + user_prompt) if att_blocks else user_prompt
                 recent = [
                     {"role": m["role"], "content": m["content"]}
@@ -2170,8 +2173,26 @@ def handle_chat_turn(
     if not chat:
         raise ValueError("Conversation thread not found.")
 
-    atts = attachments or []
-    prior_messages = db.list_messages(chat_id)
+    atts = []
+    for a in (attachments or []):
+        if isinstance(a, dict):
+            if a.get("base64Data") and a.get("mimeType") == "application/pdf":
+                atts.append({
+                    "name": a.get("name", "document.pdf"),
+                    "mimeType": "text/plain",
+                    "size": int(a.get("size", 0)),
+                    "textContent": extract_pdf_base64_text(str(a.get("base64Data") or "")),
+                })
+            elif a.get("textContent"):
+                atts.append({
+                    "name": a.get("name", "file"),
+                    "mimeType": a.get("mimeType", "text/plain"),
+                    "size": int(a.get("size", 0)),
+                    "textContent": str(a.get("textContent") or "")[:24000],
+                })
+            a.pop("base64Data", None)
+            a.pop("textContent", None)
+    prior_messages = db.list_messages(chat_id, limit=12)
     user_msg = db.insert_message(
         chat_id=chat_id,
         role="user",
@@ -2362,7 +2383,7 @@ def handle_chat_turn(
                 except Exception:
                     pass
 
-        threading.Thread(target=_worker, name=f"botverse-task-{task['id']}", daemon=True).start()
+        _TASK_EXECUTOR.submit(_worker)
         return {
             "userMessage": user_msg,
             "assistantMessage": assistant_msg,
@@ -2532,7 +2553,7 @@ def run_bulk_process(
         if save_to_threads:
             chat = db.get_or_create_chat(bid, int(project["id"]), force_new=False)
             chat_id = int(chat["id"])
-            prior_messages = db.list_messages(chat_id)
+            prior_messages = db.list_messages(chat_id, limit=12)
             rolling_summary = str(chat.get("rolling_summary") or "")
             handover_summary = str(chat.get("handover_summary") or "")
             db.insert_message(
@@ -2889,7 +2910,7 @@ def execute_team_work_steps(
                 project_id=int(run["project_id"]),
                 workspace_dir=Path(project["workspace_path"]),
                 user_prompt="\n".join(turn_prompt_lines),
-                history_messages=db.list_messages(int(run["chat_id"]))[-12:],
+                history_messages=db.list_messages(int(run["chat_id"]), limit=12),
                 rolling_summary=str(chat.get("rolling_summary") or ""),
                 handover_summary=str(chat.get("handover_summary") or ""),
                 attachments=[],

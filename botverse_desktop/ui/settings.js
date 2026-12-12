@@ -62,6 +62,12 @@
         } catch {}
       }
       state.memoryVizCleanup = null;
+      if (typeof state.efficiencyVizCleanup === 'function') {
+        try {
+          state.efficiencyVizCleanup();
+        } catch {}
+      }
+      state.efficiencyVizCleanup = null;
     }
 
     function openSettingsModal(tab) {
@@ -865,9 +871,14 @@
         state.libSearchResults = null;
         drawLibs();
       });
+      let libSearchTimer = null;
       searchIn.addEventListener('input', (ev) => {
         state.libQuery = ev.target.value || '';
-        drawLibs();
+        if (libSearchTimer) clearTimeout(libSearchTimer);
+        libSearchTimer = setTimeout(() => {
+          libSearchTimer = null;
+          drawLibs();
+        }, 120);
       });
       searchIn.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter') {

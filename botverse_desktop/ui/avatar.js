@@ -361,16 +361,18 @@
       el('stop', { offset: '100%', 'stop-color': '#494d4c' })
     );
 
-    const glowFilter = el('filter', { id: glowId, x: '-35%', y: '-35%', width: '170%', height: '170%' });
-    glowFilter.appendChild(el('feGaussianBlur', { stdDeviation: '1.35', result: 'blur' }));
-    const merge = el('feMerge');
-    merge.append(el('feMergeNode', { in: 'blur' }), el('feMergeNode', { in: 'SourceGraphic' }));
-    glowFilter.appendChild(merge);
-
     const scrClip = el('clipPath', { id: screenClipId });
     scrClip.appendChild(el('rect', { x: '37.5', y: '21.5', width: '37.5', height: '30.5', rx: '6.2' }));
 
-    defs.append(scrGrad, shlGrad, knbGrad, glowFilter, scrClip);
+    defs.append(scrGrad, shlGrad, knbGrad, scrClip);
+    if (size >= 72) {
+      const glowFilter = el('filter', { id: glowId, x: '-35%', y: '-35%', width: '170%', height: '170%' });
+      glowFilter.appendChild(el('feGaussianBlur', { stdDeviation: '1.35', result: 'blur' }));
+      const merge = el('feMerge');
+      merge.append(el('feMergeNode', { in: 'blur' }), el('feMergeNode', { in: 'SourceGraphic' }));
+      glowFilter.appendChild(merge);
+      defs.appendChild(glowFilter);
+    }
     svg.appendChild(defs);
 
     // Subtle soft ground shadow

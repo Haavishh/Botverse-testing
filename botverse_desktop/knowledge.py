@@ -264,6 +264,10 @@ def _connect_kb(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA cache_size=-1000")
+    conn.execute("PRAGMA mmap_size=0")
+    conn.execute("PRAGMA temp_store=FILE")
+    conn.execute("PRAGMA journal_size_limit=2097152")
     return conn
 
 
@@ -481,7 +485,7 @@ def _render_general_markdown(rows: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _init_code_db(db_path: Path) -> list[dict[str, Any]]:
+def _init_code_db(db_path: Path, need_rows: bool = True) -> list[dict[str, Any]]:
     with _open_kb(db_path) as conn:
         conn.executescript(
             """
@@ -535,15 +539,19 @@ def _init_code_db(db_path: Path) -> list[dict[str, Any]]:
                     """,
                     (item["topic"], item["language"], item["tags"], item["title"], item["content"]),
                 )
-        rows = [
-            dict(r)
-            for r in conn.execute("SELECT id, topic, language, tags, title, content, source, updated_at FROM code_entries ORDER BY id ASC").fetchall()
-        ]
+        rows = (
+            [
+                dict(r)
+                for r in conn.execute("SELECT id, topic, language, tags, title, content, source, updated_at FROM code_entries ORDER BY id ASC").fetchall()
+            ]
+            if need_rows
+            else []
+        )
         conn.commit()
     return rows
 
 
-def _init_general_db(db_path: Path) -> list[dict[str, Any]]:
+def _init_general_db(db_path: Path, need_rows: bool = True) -> list[dict[str, Any]]:
     with _open_kb(db_path) as conn:
         conn.executescript(
             """
@@ -595,10 +603,14 @@ def _init_general_db(db_path: Path) -> list[dict[str, Any]]:
                     """,
                     (item["domain"], item["tags"], item["title"], item["content"]),
                 )
-        rows = [
-            dict(r)
-            for r in conn.execute("SELECT id, domain, tags, title, content, source, updated_at FROM general_entries ORDER BY id ASC").fetchall()
-        ]
+        rows = (
+            [
+                dict(r)
+                for r in conn.execute("SELECT id, domain, tags, title, content, source, updated_at FROM general_entries ORDER BY id ASC").fetchall()
+            ]
+            if need_rows
+            else []
+        )
         conn.commit()
     return rows
 
@@ -615,8 +627,8 @@ def ensure_knowledge_bases(refresh_local_info: bool = True) -> dict[str, Any]:
         general_md_path = kdir / "general_knowledge.md"
         readme_path = kdir / "README.md"
 
-        code_rows = _init_code_db(code_db)
-        general_rows = _init_general_db(general_db)
+        code_rows = _init_code_db(code_db, need_rows=not code_md_path.exists())
+        general_rows = _init_general_db(general_db, need_rows=not general_md_path.exists())
 
         if not code_md_path.exists():
             code_md_path.write_text(_render_code_markdown(code_rows), encoding="utf-8")

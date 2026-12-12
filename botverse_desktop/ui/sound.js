@@ -11,6 +11,17 @@
   let volume = 55;
   let sharedCtx = null;
   let cachedNoiseBuffer = null;
+  let idleSuspendTimer = null;
+
+  function scheduleIdleSuspend(ctx) {
+    if (idleSuspendTimer) clearTimeout(idleSuspendTimer);
+    idleSuspendTimer = setTimeout(() => {
+      idleSuspendTimer = null;
+      if (sharedCtx && sharedCtx === ctx && sharedCtx.state === 'running') {
+        Promise.resolve(sharedCtx.suspend()).catch(function () {});
+      }
+    }, 15000);
+  }
   let lastHoverSoundAt = 0;
   let lastTypingSoundAt = 0;
 
@@ -38,6 +49,7 @@
       if (sharedCtx.state === 'suspended') {
         Promise.resolve(sharedCtx.resume()).catch(function () {});
       }
+      scheduleIdleSuspend(sharedCtx);
       return sharedCtx;
     } catch (_err) {
       return null;
@@ -86,6 +98,10 @@
 
     osc.connect(gainNode);
     gainNode.connect(ctx.destination);
+    osc.onended = function () {
+      try { osc.disconnect(); } catch {}
+      try { gainNode.disconnect(); } catch {}
+    };
     osc.start(startAt);
     osc.stop(stopAt + 0.008);
   }
@@ -115,6 +131,11 @@
     src.connect(filter);
     filter.connect(gainNode);
     gainNode.connect(ctx.destination);
+    src.onended = function () {
+      try { src.disconnect(); } catch {}
+      try { filter.disconnect(); } catch {}
+      try { gainNode.disconnect(); } catch {}
+    };
     src.start(startAt);
     src.stop(stopAt + 0.008);
   }
@@ -123,6 +144,20 @@
     if (!opts || typeof opts !== 'object') return;
     if (typeof opts.enabled === 'boolean') enabled = opts.enabled;
     if (opts.volume !== undefined) volume = clampVol(opts.volume);
+    if (!enabled || volume <= 0) {
+      if (idleSuspendTimer) {
+        clearTimeout(idleSuspendTimer);
+        idleSuspendTimer = null;
+      }
+      cachedNoiseBuffer = null;
+      if (sharedCtx && sharedCtx.state !== 'closed') {
+        const ctxToClose = sharedCtx;
+        sharedCtx = null;
+        try {
+          Promise.resolve(ctxToClose.close()).catch(function () {});
+        } catch {}
+      }
+    }
   }
 
   function playRobot(mode, opts) {

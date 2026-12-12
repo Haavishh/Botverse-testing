@@ -15,9 +15,16 @@
       return;
     }
     await new Promise((resolve) => {
-      const done = () => resolve();
+      let timer = null;
+      const done = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        resolve();
+      };
       global.addEventListener('pywebviewready', done, { once: true });
-      setTimeout(done, 1200);
+      timer = setTimeout(done, 1200);
     });
   }
 

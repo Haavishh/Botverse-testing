@@ -168,15 +168,28 @@ class _ProjectTerminalPool:
 
 _pools_lock = threading.Lock()
 _pools: dict[int, _ProjectTerminalPool] = {}
+_MAX_ACTIVE_POOLS = 4
 
 
 def _get_pool(project_id: int) -> _ProjectTerminalPool:
     key = int(project_id or 0)
     with _pools_lock:
-        pool = _pools.get(key)
+        pool = _pools.pop(key, None)
         if pool is None:
+            while len(_pools) >= _MAX_ACTIVE_POOLS:
+                evict_key = next(
+                    (
+                        k
+                        for k, p in _pools.items()
+                        if not any(s.status == "busy" for s in p.slots) and not p.queue
+                    ),
+                    None,
+                )
+                if evict_key is None:
+                    break
+                _pools.pop(evict_key, None)
             pool = _ProjectTerminalPool(key)
-            _pools[key] = pool
+        _pools[key] = pool
         return pool
 
 
@@ -535,7 +548,7 @@ def run_in_terminal_pool(
         with pool.lock:
             slot.last_bot_name = clean_bot
             slot.last_command = cmd_clean
-            slot.last_output = f"Error: {err_msg}" if err_msg else output
+            slot.last_output = f"Error: {err_msg[:1000]}" if err_msg else output[:2000]
             slot.last_error = err_msg
             slot.last_finished_at = finished_iso
             slot.last_duration_ms = duration_ms
@@ -557,7 +570,8 @@ def run_in_terminal_pool(
                 "durationMs": duration_ms,
                 "finishedAt": finished_iso,
             }
-            pool.history.appendleft(entry)
+            if active_db is None:
+                pool.history.appendleft(entry)
 
             if active_db is not None:
                 try:

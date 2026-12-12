@@ -784,6 +784,12 @@
 
   function renderProjects() {
     const list = $('project-list');
+    if (Array.isArray(state._msgAvatarCtrls)) {
+      for (const c of state._msgAvatarCtrls) {
+        try { c?.destroy?.(); } catch {}
+      }
+    }
+    state._msgAvatarCtrls = [];
     list.replaceChildren();
     for (const p of state.projects) {
       if (state.renamingProjectId === p.id) {
@@ -2584,14 +2590,14 @@
       const avHero = document.createElement('div');
       avHero.className = 'creator-avatar-hero';
       avHero.style.margin = '0 auto 14px';
-      Avatar.mountAvatar(avHero, {
+      state._msgAvatarCtrls.push(Avatar.mountAvatar(avHero, {
         size: 96,
         hue: bot.accent_hue,
         seed: bot.avatar_seed,
         state: 'idle',
         animate: true,
         label: `${bot.name} avatar`,
-      });
+      }));
       const title = document.createElement('h2');
       title.className = 'welcome-title';
       title.textContent = bot.name;
@@ -2630,7 +2636,28 @@
       return;
     }
 
-    for (const msg of visibleMessages) {
+    const MAX_VISIBLE_MESSAGES = 60;
+    const renderLimit = needle ? visibleMessages.length : (state.visibleMessageLimit || MAX_VISIBLE_MESSAGES);
+    const hiddenCount = Math.max(0, visibleMessages.length - renderLimit);
+    const renderedSlice = hiddenCount > 0 ? visibleMessages.slice(-renderLimit) : visibleMessages;
+    if (hiddenCount > 0) {
+      const loadMoreWrap = document.createElement('div');
+      loadMoreWrap.className = 'thread-load-more';
+      loadMoreWrap.style.textAlign = 'center';
+      loadMoreWrap.style.padding = '8px 0';
+      const loadMoreBtn = document.createElement('button');
+      loadMoreBtn.type = 'button';
+      loadMoreBtn.className = 'btn-secondary';
+      loadMoreBtn.textContent = `Show ${Math.min(40, hiddenCount)} earlier messages (${hiddenCount} hidden)`;
+      loadMoreBtn.addEventListener('click', () => {
+        state.visibleMessageLimit = (state.visibleMessageLimit || MAX_VISIBLE_MESSAGES) + 40;
+        renderMessages();
+      });
+      loadMoreWrap.appendChild(loadMoreBtn);
+      list.appendChild(loadMoreWrap);
+    }
+
+    for (const msg of renderedSlice) {
       const row = document.createElement('div');
       row.className = 'msg-row ' + msg.role;
 
@@ -2739,7 +2766,17 @@
 
             const pre = document.createElement('pre');
             pre.className = 'tool-output-pre mono';
-            pre.textContent = `Args: ${JSON.stringify(t.args || {})}\n\n${t.result || (isRunningTool ? 'Running tool execution...' : '')}`;
+            const fullToolText = `Args: ${JSON.stringify(t.args || {})}\n\n${t.result || (isRunningTool ? 'Running tool execution...' : '')}`;
+            if (fullToolText.length > 8192) {
+              pre.textContent = fullToolText.slice(0, 8192) + `\n\n... [Truncated ${fullToolText.length - 8192} chars — click to expand]`;
+              pre.style.cursor = 'pointer';
+              pre.addEventListener('click', () => {
+                pre.textContent = fullToolText;
+                pre.style.cursor = '';
+              }, { once: true });
+            } else {
+              pre.textContent = fullToolText;
+            }
             det.appendChild(pre);
             toolsWrap.appendChild(det);
           }
@@ -2795,13 +2832,13 @@
       cardWrap.className = 'msg-assistant';
 
       const avSlot = document.createElement('div');
-      Avatar.mountAvatar(avSlot, {
+      state._msgAvatarCtrls.push(Avatar.mountAvatar(avSlot, {
         size: 32,
         hue: liveBot ? liveBot.accent_hue : 218,
         seed: liveBot ? liveBot.avatar_seed : 17,
         state: 'working',
         animate: true,
-      });
+      }));
 
       const body = document.createElement('div');
       body.className = 'msg-assistant-body';
@@ -3668,7 +3705,7 @@
 
   function stopTerminalPolling() {
     if (state.terminalPollTimer) {
-      clearInterval(state.terminalPollTimer);
+      clearTimeout(state.terminalPollTimer);
       state.terminalPollTimer = null;
     }
   }
@@ -3679,9 +3716,11 @@
       Boolean(state.activeProjectId) &&
       (state.terminalInFlight > 0 || Boolean(pool && (pool.busyCount > 0 || pool.queueLength > 0)));
     if (shouldPoll && !state.terminalPollTimer) {
-      state.terminalPollTimer = setInterval(() => {
+      const delay = typeof document !== 'undefined' && document.hidden ? 3000 : 650;
+      state.terminalPollTimer = setTimeout(() => {
+        state.terminalPollTimer = null;
         void refreshWorkspaceTerminals(true);
-      }, 650);
+      }, delay);
     } else if (!shouldPoll) {
       stopTerminalPolling();
     }
@@ -3902,7 +3941,7 @@
     if (!state.activeProjectId) return;
     try {
       state.terminalPool = await Bridge.getProjectTerminals(state.activeProjectId);
-      renderTerminalsCard();
+      if (state.inspectorOpen) renderTerminalsCard();
       syncTerminalPolling();
     } catch (err) {
       if (!silent) showToast(err.message || 'Could not load terminal pool.', true);
@@ -3962,7 +4001,11 @@
     try {
       const data = await Bridge.readProjectFile(state.activeProjectId, relPath);
       $('file-preview-name').textContent = data.path;
-      $('file-preview-content').textContent = data.content;
+      const previewText = String(data.content || '');
+      $('file-preview-content').textContent =
+        previewText.length > 131072
+          ? previewText.slice(0, 131072) + `\n\n... [Truncated ${previewText.length - 131072} chars]`
+          : previewText;
       $('file-preview-box').classList.remove('hidden');
     } catch (err) {
       showToast(err.message || 'Could not read file.', true);
@@ -4244,7 +4287,7 @@
 
   function stopTaskPolling() {
     if (state.taskPollTimer) {
-      clearInterval(state.taskPollTimer);
+      clearTimeout(state.taskPollTimer);
       state.taskPollTimer = null;
     }
   }
@@ -4324,9 +4367,18 @@
     stopTaskPolling();
     syncActiveTaskBar();
     if (!chatId) return;
-    state.taskPollTimer = setInterval(() => {
-      void pollActiveChatOnce(chatId);
-    }, 1400);
+    const scheduleNext = () => {
+      const delay = typeof document !== 'undefined' && document.hidden ? 5000 : 1400;
+      state.taskPollTimer = setTimeout(async () => {
+        state.taskPollTimer = null;
+        if (!state.activeChat || state.activeChat.id !== chatId) return;
+        await pollActiveChatOnce(chatId);
+        if (state.activeTask && state.activeTask.status === 'running' && state.activeChat && state.activeChat.id === chatId) {
+          scheduleNext();
+        }
+      }, delay);
+    };
+    scheduleNext();
   }
 
   async function selectProject(projectId) {
@@ -4335,6 +4387,10 @@
     state.activeProjectId = projectId;
     state.currentSubpath = '';
     $('file-preview-box').classList.add('hidden');
+    $('file-preview-content').textContent = '';
+    state.attachments = [];
+    state.visibleMessageLimit = 60;
+    renderAttachments();
     try {
       await Bridge.updateSettings({ active_project_id: projectId });
     } catch (err) {
@@ -4473,7 +4529,7 @@
         results: placeholderResults,
       },
       ...state.bulkRuns,
-    ];
+    ].slice(0, 8);
     state.bulkRunning = true;
     state.bulkRunningBotIds = botIds;
     for (const id of botIds) delete state.botErrors[id];
@@ -4651,6 +4707,11 @@
       state.botErrors[targetBotId] = msg;
       showToast(msg, true);
     } finally {
+      for (const a of atts) {
+        a.base64Data = null;
+        a.textContent = null;
+      }
+      atts.length = 0;
       state.sendingBotId = null;
       renderBotRoster();
       renderHeader();
@@ -7642,7 +7703,10 @@
       refreshWorkspaceLibraries();
       refreshWorkspaceTerminals(true);
     });
-    $('btn-close-file-preview').addEventListener('click', () => $('file-preview-box').classList.add('hidden'));
+    $('btn-close-file-preview').addEventListener('click', () => {
+      $('file-preview-box').classList.add('hidden');
+      $('file-preview-content').textContent = '';
+    });
 
     $('btn-run-term-cmd')?.addEventListener('click', () => void runInspectorTerminalCommand());
     $('input-term-cmd')?.addEventListener('keydown', (ev) => {
@@ -7919,8 +7983,9 @@
     $('btn-attach-file').addEventListener('click', () => $('input-file-attach').click());
     $('input-file-attach').addEventListener('change', async (ev) => {
       const files = Array.from(ev.target.files || []);
+      let totalBytes = state.attachments.reduce((acc, a) => acc + (Number(a.size) || 0), 0);
       for (const file of files.slice(0, 6)) {
-        if (file.size > 6 * 1024 * 1024) {
+        if (file.size > 6 * 1024 * 1024 || totalBytes + file.size > 10 * 1024 * 1024) {
           showToast(`${file.name} exceeds 6 MB chat attachment limit — import via Workspace Files instead.`, true);
           continue;
         }
@@ -7936,6 +8001,7 @@
             base64Data: b64,
           });
         }
+        totalBytes += file.size;
       }
       ev.target.value = '';
       renderAttachments();
@@ -8035,7 +8101,7 @@
       }
     });
 
-    let lastHoveredBtn = null;
+    let lastHoveredBtnRef = null;
     document.addEventListener(
       'mouseover',
       (ev) => {
@@ -8045,11 +8111,12 @@
           'button:not(:disabled), [role="button"]:not([aria-disabled="true"]), .seg-btn, .bot-item, .project-item, .nav-btn, .modal-tab, a[href]',
         );
         if (!btn) {
-          lastHoveredBtn = null;
+          lastHoveredBtnRef = null;
           return;
         }
-        if (btn === lastHoveredBtn) return;
-        lastHoveredBtn = btn;
+        const prevBtn = lastHoveredBtnRef ? lastHoveredBtnRef.deref() : null;
+        if (prevBtn && prevBtn.isConnected && btn === prevBtn) return;
+        lastHoveredBtnRef = typeof WeakRef === 'function' ? new WeakRef(btn) : null;
         playUiSound('hover');
       },
       { passive: true },
